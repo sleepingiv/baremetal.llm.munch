@@ -1,0 +1,480 @@
+2026-12-29T15:33:14.7592778Z Current runner version: '2.338.2'
+2026-12-29T15:33:14.7621290Z ##[group]Runner Image Provisioner
+2026-12-29T15:33:14.7622603Z Hosted Compute Agent
+2026-12-29T15:33:14.7623571Z Version: 20261207.648
+2026-12-29T15:33:14.7624573Z Commit: 28fb6ac5947595b6550f32bd231881ac121b6eb5
+2026-12-29T15:33:14.7625493Z Build Date: 2026-12-07T12:11:09Z
+2026-12-29T15:33:14.7626424Z Worker ID: {77504c23-c4e4-48f6-bfa3-c86516acf09d}
+2026-12-29T15:33:14.7627694Z Region: westus
+2026-12-29T15:33:14.7628600Z Cloud: Azure
+2026-12-29T15:33:14.7629359Z ##[endgroup]
+2026-12-29T15:33:14.7631797Z ##[group]Operating System
+2026-12-29T15:33:14.7633070Z Ubuntu
+2026-12-29T15:33:14.7633686Z 26.04.1
+2026-12-29T15:33:14.7634529Z LTS
+2026-12-29T15:33:14.7635251Z ##[endgroup]
+2026-12-29T15:33:14.7636058Z ##[group]Runner Image
+2026-12-29T15:33:14.7637142Z Image: ubuntu-26.04
+2026-12-29T15:33:14.7637865Z Version: 20261214.36.1
+2026-12-29T15:33:14.7639634Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261214.36/images/ubuntu/Ubuntu2604-Readme.md
+2026-12-29T15:33:14.7642044Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261214.36
+2026-12-29T15:33:14.7643574Z ##[endgroup]
+2026-12-29T15:33:14.7645201Z ##[group]GITHUB_TOKEN Permissions
+2026-12-29T15:33:14.7647899Z Contents: write
+2026-12-29T15:33:14.7648663Z Metadata: read
+2026-12-29T15:33:14.7649612Z ##[endgroup]
+2026-12-29T15:33:14.7652656Z Secret source: Actions
+2026-12-29T15:33:14.7653858Z Cache mode: write
+2026-12-29T15:33:14.7655059Z Prepare workflow directory
+2026-12-29T15:33:14.8015939Z Prepare all required actions
+2026-12-29T15:33:14.8087604Z Getting action download info
+2026-12-29T15:33:15.3161741Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-12-29T15:33:15.4422153Z Download action repository 'actions/setup-java@v5' (SHA:b6effb05e454b25005698d916606bdc6ffcbf961)
+2026-12-29T15:33:15.8348090Z Download action repository 'gradle/actions@v4' (SHA:ed408507eac070d1f99cc633dbcf757c94c7933a)
+2026-12-29T15:33:16.6264655Z Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+2026-12-29T15:33:16.7129766Z Download action repository 'softprops/action-gh-release@v2' (SHA:3bb12739c298aeb8a4eeaf626c5b8d85266b0e65)
+2026-12-29T15:33:17.1475201Z Complete job name: Build, Test & Release APK
+2026-12-29T15:33:17.2658754Z ##[group]Run actions/checkout@v4
+2026-12-29T15:33:17.2660170Z with:
+2026-12-29T15:33:17.2661309Z   fetch-depth: 0
+2026-12-29T15:33:17.2662274Z   repository: sleepingiv/baremetal.llm.munch
+2026-12-29T15:33:17.2671136Z   token: ***
+2026-12-29T15:33:17.2672003Z   ssh-strict: true
+2026-12-29T15:33:17.2672864Z   ssh-user: git
+2026-12-29T15:33:17.2673735Z   persist-credentials: true
+2026-12-29T15:33:17.2674696Z   clean: true
+2026-12-29T15:33:17.2675582Z   sparse-checkout-cone-mode: true
+2026-12-29T15:33:17.2676611Z   fetch-tags: false
+2026-12-29T15:33:17.2677486Z   show-progress: true
+2026-12-29T15:33:17.2678366Z   lfs: false
+2026-12-29T15:33:17.2679205Z   submodules: false
+2026-12-29T15:33:17.2680086Z   set-safe-directory: true
+2026-12-29T15:33:17.2681219Z   allow-unsafe-pr-checkout: false
+2026-12-29T15:33:17.2682580Z ##[endgroup]
+2026-12-29T15:33:17.3820994Z Syncing repository: sleepingiv/baremetal.llm.munch
+2026-12-29T15:33:17.3823956Z ##[group]Getting Git version info
+2026-12-29T15:33:17.3825891Z Working directory is '/home/runner/work/baremetal.llm.munch/baremetal.llm.munch'
+2026-12-29T15:33:17.3828962Z [command]/usr/bin/git version
+2026-12-29T15:33:17.3831105Z git version 2.56.1
+2026-12-29T15:33:17.3855534Z ##[endgroup]
+2026-12-29T15:33:17.3881491Z Temporarily overriding HOME='/home/runner/work/_temp/ac3ed925-7db4-4703-b24e-a6d509363290' before making global git config changes
+2026-12-29T15:33:17.3887137Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-29T15:33:17.3892263Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/baremetal.llm.munch/baremetal.llm.munch
+2026-12-29T15:33:17.3958674Z Deleting the contents of '/home/runner/work/baremetal.llm.munch/baremetal.llm.munch'
+2026-12-29T15:33:17.3963538Z ##[group]Initializing the repository
+2026-12-29T15:33:17.3970657Z [command]/usr/bin/git init /home/runner/work/baremetal.llm.munch/baremetal.llm.munch
+2026-12-29T15:33:17.4126984Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-29T15:33:17.4131201Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-29T15:33:17.4135214Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-29T15:33:17.4138556Z hint: call:
+2026-12-29T15:33:17.4140793Z hint:
+2026-12-29T15:33:17.4143109Z hint: 	git config --global init.defaultBranch <name>
+2026-12-29T15:33:17.4145766Z hint:
+2026-12-29T15:33:17.4148265Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-29T15:33:17.4152457Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-29T15:33:17.4154676Z hint:
+2026-12-29T15:33:17.4155976Z hint: 	git branch -m <name>
+2026-12-29T15:33:17.4157360Z hint:
+2026-12-29T15:33:17.4159921Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-29T15:33:17.4164897Z Initialized empty Git repository in /home/runner/work/baremetal.llm.munch/baremetal.llm.munch/.git/
+2026-12-29T15:33:17.4172506Z [command]/usr/bin/git remote add origin https://github.com/sleepingiv/baremetal.llm.munch
+2026-12-29T15:33:17.4235119Z ##[endgroup]
+2026-12-29T15:33:17.4238256Z ##[group]Disabling automatic garbage collection
+2026-12-29T15:33:17.4241767Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-29T15:33:17.4285510Z ##[endgroup]
+2026-12-29T15:33:17.4287482Z ##[group]Setting up auth
+2026-12-29T15:33:17.4289486Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-29T15:33:17.4334444Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-29T15:33:17.4814007Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-29T15:33:17.4853202Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-29T15:33:17.5130080Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-29T15:33:17.5169207Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-29T15:33:17.5440784Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-29T15:33:17.5479861Z ##[endgroup]
+2026-12-29T15:33:17.5489605Z ##[group]Fetching the repository
+2026-12-29T15:33:17.5492765Z [command]/usr/bin/git -c protocol.version=2 fetch --prune --no-recurse-submodules origin +refs/heads/*:refs/remotes/origin/* +refs/tags/*:refs/tags/*
+2026-12-29T15:33:18.8936816Z From https://github.com/sleepingiv/baremetal.llm.munch
+2026-12-29T15:33:18.8937869Z  * [new branch]      main       -> origin/main
+2026-12-29T15:33:18.8948964Z [command]/usr/bin/git branch --list --remote origin/main
+2026-12-29T15:33:18.8975717Z   origin/main
+2026-12-29T15:33:18.8985166Z [command]/usr/bin/git rev-parse refs/remotes/origin/main
+2026-12-29T15:33:18.9008095Z 87cf1a890e350cb9ac1fb7f16e4f10d35e6140e4
+2026-12-29T15:33:18.9013119Z ##[endgroup]
+2026-12-29T15:33:18.9013646Z ##[group]Determining the checkout info
+2026-12-29T15:33:18.9014485Z ##[endgroup]
+2026-12-29T15:33:18.9026700Z [command]/usr/bin/git sparse-checkout disable
+2026-12-29T15:33:18.9074651Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-29T15:33:18.9103042Z ##[group]Checking out the ref
+2026-12-29T15:33:18.9106776Z [command]/usr/bin/git checkout --progress --force -B main refs/remotes/origin/main
+2026-12-29T15:33:19.2326866Z Switched to a new branch 'main'
+2026-12-29T15:33:19.2331636Z branch 'main' set up to track 'origin/main'.
+2026-12-29T15:33:19.2360329Z ##[endgroup]
+2026-12-29T15:33:19.2415922Z [command]/usr/bin/git log -1 --format=%H
+2026-12-29T15:33:19.2445345Z 87cf1a890e350cb9ac1fb7f16e4f10d35e6140e4
+2026-12-29T15:33:19.2735634Z ##[group]Run actions/setup-java@v5
+2026-12-29T15:33:19.2735958Z with:
+2026-12-29T15:33:19.2736171Z   distribution: temurin
+2026-12-29T15:33:19.2736408Z   java-version: 21
+2026-12-29T15:33:19.2736625Z   java-package: jdk
+2026-12-29T15:33:19.2736840Z   check-latest: false
+2026-12-29T15:33:19.2737057Z   set-default: true
+2026-12-29T15:33:19.2737271Z   verify-signature: false
+2026-12-29T15:33:19.2737504Z   server-id: github
+2026-12-29T15:33:19.2737725Z   server-username: GITHUB_ACTOR
+2026-12-29T15:33:19.2737996Z   server-password: GITHUB_TOKEN
+2026-12-29T15:33:19.2738257Z   overwrite-settings: true
+2026-12-29T15:33:19.2738498Z   job-status: success
+2026-12-29T15:33:19.2741170Z   token: ***
+2026-12-29T15:33:19.2741425Z   show-download-progress: false
+2026-12-29T15:33:19.2741689Z ##[endgroup]
+2026-12-29T15:33:19.4295224Z ##[group]Installed distributions
+2026-12-29T15:33:19.4358709Z Resolved Java 21.0.13+2 from tool-cache
+2026-12-29T15:33:19.4359237Z Setting Java 21.0.13+2 as the default
+2026-12-29T15:33:19.4371280Z Creating toolchains.xml for JDK version 21 from temurin
+2026-12-29T15:33:19.4448555Z Writing to /home/runner/.m2/toolchains.xml
+2026-12-29T15:33:19.4449029Z 
+2026-12-29T15:33:19.4449226Z Java configuration:
+2026-12-29T15:33:19.4449677Z   Distribution: temurin
+2026-12-29T15:33:19.4450122Z   Version: 21.0.13+2
+2026-12-29T15:33:19.4450964Z   Path: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/21.0.13-2/x64
+2026-12-29T15:33:19.4451516Z 
+2026-12-29T15:33:19.4452010Z ##[endgroup]
+2026-12-29T15:33:19.4487418Z Creating settings.xml with server-id: github
+2026-12-29T15:33:19.4488081Z Writing to /home/runner/.m2/settings.xml
+2026-12-29T15:33:19.4500568Z Configured MAVEN_ARGS to include -ntp to suppress Maven transfer progress logs. Set 'show-download-progress: true' to keep the download progress output.
+2026-12-29T15:33:19.4673767Z ##[group]Run SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+2026-12-29T15:33:19.4674813Z [36;1mSDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"[0m
+2026-12-29T15:33:19.4675660Z [36;1mSDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"[0m
+2026-12-29T15:33:19.4676384Z [36;1mecho "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"[0m
+2026-12-29T15:33:19.4677024Z [36;1mecho "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"[0m
+2026-12-29T15:33:19.4677679Z [36;1mset +o pipefail[0m
+2026-12-29T15:33:19.4678268Z [36;1myes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true[0m
+2026-12-29T15:33:19.4678923Z [36;1mset -o pipefail[0m
+2026-12-29T15:33:19.4679354Z [36;1m"$SDKMANAGER" --sdk_root="$SDK_ROOT" \[0m
+2026-12-29T15:33:19.4679928Z [36;1m  "platform-tools" \[0m
+2026-12-29T15:33:19.4680513Z [36;1m  "platforms;android-36" \[0m
+2026-12-29T15:33:19.4680966Z [36;1m  "build-tools;36.0.0" \[0m
+2026-12-29T15:33:19.4681412Z [36;1m  "cmake;3.22.1" \[0m
+2026-12-29T15:33:19.4681788Z [36;1m  "ndk;27.2.12479018"[0m
+2026-12-29T15:33:19.4682327Z [36;1mecho "Installed CMake versions:" && ls -1 "${SDK_ROOT}/cmake"[0m
+2026-12-29T15:33:19.4683058Z [36;1mecho "Installed NDK versions:" && ls -1 "${SDK_ROOT}/ndk"[0m
+2026-12-29T15:33:19.4740048Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-29T15:33:19.4740883Z env:
+2026-12-29T15:33:19.4741404Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/21.0.13-2/x64
+2026-12-29T15:33:19.4742262Z   JAVA_HOME_21_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/21.0.13-2/x64
+2026-12-29T15:33:19.4742923Z   MAVEN_ARGS: -ntp
+2026-12-29T15:33:19.4743262Z ##[endgroup]
+2026-12-29T15:33:24.6043091Z yes: standard output: Broken pipe
+2026-12-29T15:33:25.4850070Z Loading package information...                                                  
+2026-12-29T15:33:25.5875329Z Loading local repository...                                                     
+2026-12-29T15:33:25.5876803Z [                                       ] 3% Loading local repository...        
+2026-12-29T15:33:25.5907713Z [                                       ] 3% Fetch remote repository...         
+2026-12-29T15:33:26.0192282Z [=                                      ] 3% Fetch remote repository...         
+2026-12-29T15:33:26.1207020Z [=                                      ] 4% Fetch remote repository...         
+2026-12-29T15:33:26.1693242Z [=                                      ] 5% Fetch remote repository...         
+2026-12-29T15:33:26.2385662Z [==                                     ] 5% Fetch remote repository...         
+2026-12-29T15:33:26.3601968Z [==                                     ] 6% Fetch remote repository...         
+2026-12-29T15:33:26.4444086Z [==                                     ] 7% Fetch remote repository...         
+2026-12-29T15:33:26.4461229Z [==                                     ] 7% Computing updates...               
+2026-12-29T15:33:26.4591333Z [===                                    ] 8% Computing updates...               
+2026-12-29T15:33:26.4792190Z [===                                    ] 10% Computing updates...              
+2026-12-29T15:33:26.8891673Z [===                                    ] 10% Installing NDK (Side by side) 27.2
+2026-12-29T15:33:27.0677614Z [===                                    ] 10% Downloading android-ndk-r27c-linux
+2026-12-29T15:33:27.2413914Z [====                                   ] 10% Downloading android-ndk-r27c-linux
+2026-12-29T15:33:27.6592851Z [====                                   ] 11% Downloading android-ndk-r27c-linux
+2026-12-29T15:33:28.0579211Z [====                                   ] 12% Downloading android-ndk-r27c-linux
+2026-12-29T15:33:28.3748186Z [=====                                  ] 13% Downloading android-ndk-r27c-linux
+2026-12-29T15:33:28.6322667Z [=====                                  ] 14% Downloading android-ndk-r27c-linux
+2026-12-29T15:33:28.7798417Z [=====                                  ] 15% Downloading android-ndk-r27c-linux
+2026-12-29T15:33:28.9247343Z [======                                 ] 15% Downloading android-ndk-r27c-linux
+2026-12-29T15:33:29.2644891Z [======                                 ] 16% Downloading android-ndk-r27c-linux
+2026-12-29T15:33:29.5561023Z [======                                 ] 17% Downloading android-ndk-r27c-linux
+2026-12-29T15:33:29.8591665Z [=======                                ] 18% Downloading android-ndk-r27c-linux
+2026-12-29T15:33:30.1944025Z [=======                                ] 19% Downloading android-ndk-r27c-linux
+2026-12-29T15:33:30.3662272Z [=======                                ] 20% Downloading android-ndk-r27c-linux
+2026-12-29T15:33:30.5896068Z [========                               ] 20% Downloading android-ndk-r27c-linux
+2026-12-29T15:33:30.8099957Z [========                               ] 21% Downloading android-ndk-r27c-linux
+2026-12-29T15:33:31.3641333Z [========                               ] 21% Unzipping...                      
+2026-12-29T15:33:31.3666268Z [========                               ] 21% Unzipping... android-ndk-r27c/    
+2026-12-29T15:33:31.3667901Z [========                               ] 21% Unzipping... android-ndk-r27c/READ
+2026-12-29T15:33:31.3684560Z [========                               ] 21% Unzipping... android-ndk-r27c/meta
+2026-12-29T15:33:31.5532305Z [========                               ] 21% Unzipping... android-ndk-r27c/shad
+2026-12-29T15:33:31.5535826Z [========                               ] 21% Unzipping... android-ndk-r27c/ndk-
+2026-12-29T15:33:31.5543640Z [========                               ] 21% Unzipping... android-ndk-r27c/wrap
+2026-12-29T15:33:31.5552721Z [========                               ] 21% Unzipping... android-ndk-r27c/ndk-
+2026-12-29T15:33:31.6713331Z [========                               ] 21% Unzipping... android-ndk-r27c/tool
+2026-12-29T15:33:32.6393865Z [========                               ] 22% Unzipping... android-ndk-r27c/tool
+2026-12-29T15:33:33.3674681Z [=========                              ] 23% Unzipping... android-ndk-r27c/tool
+2026-12-29T15:33:34.2645198Z [=========                              ] 24% Unzipping... android-ndk-r27c/tool
+2026-12-29T15:33:34.6636130Z [=========                              ] 25% Unzipping... android-ndk-r27c/tool
+2026-12-29T15:33:35.1127683Z [==========                             ] 25% Unzipping... android-ndk-r27c/tool
+2026-12-29T15:33:36.2693208Z [==========                             ] 26% Unzipping... android-ndk-r27c/tool
+2026-12-29T15:33:38.4402825Z [==========                             ] 27% Unzipping... android-ndk-r27c/tool
+2026-12-29T15:33:39.2160598Z [===========                            ] 28% Unzipping... android-ndk-r27c/tool
+2026-12-29T15:33:39.9513440Z [===========                            ] 29% Unzipping... android-ndk-r27c/tool
+2026-12-29T15:33:40.3325633Z [===========                            ] 30% Unzipping... android-ndk-r27c/tool
+2026-12-29T15:33:40.7377281Z [============                           ] 30% Unzipping... android-ndk-r27c/tool
+2026-12-29T15:33:41.4998063Z [============                           ] 31% Unzipping... android-ndk-r27c/tool
+2026-12-29T15:33:41.9252296Z [============                           ] 32% Unzipping... android-ndk-r27c/tool
+2026-12-29T15:33:41.9460848Z [============                           ] 32% Unzipping... android-ndk-r27c/buil
+2026-12-29T15:33:42.1666959Z [============                           ] 32% Unzipping... android-ndk-r27c/sour
+2026-12-29T15:33:42.1688590Z [============                           ] 32% Unzipping... android-ndk-r27c/NOTI
+2026-12-29T15:33:42.1690150Z [============                           ] 32% Unzipping... android-ndk-r27c/ndk-
+2026-12-29T15:33:42.1703995Z [============                           ] 32% Unzipping... android-ndk-r27c/NOTI
+2026-12-29T15:33:42.1740497Z [============                           ] 32% Unzipping... android-ndk-r27c/pyth
+2026-12-29T15:33:42.2151762Z [============                           ] 32% Unzipping... android-ndk-r27c/preb
+2026-12-29T15:33:42.2154166Z [============                           ] 32% Unzipping... android-ndk-r27c/ndk-
+2026-12-29T15:33:42.2155696Z [============                           ] 32% Unzipping... android-ndk-r27c/sour
+2026-12-29T15:33:42.4094815Z [============                           ] 32% Unzipping... android-ndk-r27c/simp
+2026-12-29T15:33:42.4096562Z [============                           ] 32% Unzipping... android-ndk-r27c/CHAN
+2026-12-29T15:33:42.5354826Z [=============                          ] 33% Unzipping... android-ndk-r27c/CHAN
+2026-12-29T15:33:42.9181725Z [=====================                  ] 55% Unzipping... android-ndk-r27c/CHAN
+2026-12-29T15:33:42.9741659Z [=====================                  ] 55% Installing CMake 3.22.1 android-nd
+2026-12-29T15:33:42.9781736Z [=====================                  ] 55% Downloading cmake-3.22.1-linux.zip
+2026-12-29T15:33:42.9871343Z [======================                 ] 55% Downloading cmake-3.22.1-linux.zip
+2026-12-29T15:33:42.9988290Z [======================                 ] 56% Downloading cmake-3.22.1-linux.zip
+2026-12-29T15:33:43.0089541Z [======================                 ] 57% Downloading cmake-3.22.1-linux.zip
+2026-12-29T15:33:43.0212275Z [=======================                ] 58% Downloading cmake-3.22.1-linux.zip
+2026-12-29T15:33:43.0286427Z [=======================                ] 59% Downloading cmake-3.22.1-linux.zip
+2026-12-29T15:33:43.0367734Z [=======================                ] 60% Downloading cmake-3.22.1-linux.zip
+2026-12-29T15:33:43.0387360Z [========================               ] 60% Downloading cmake-3.22.1-linux.zip
+2026-12-29T15:33:43.0450983Z [========================               ] 61% Downloading cmake-3.22.1-linux.zip
+2026-12-29T15:33:43.0514597Z [========================               ] 62% Downloading cmake-3.22.1-linux.zip
+2026-12-29T15:33:43.0577978Z [=========================              ] 63% Downloading cmake-3.22.1-linux.zip
+2026-12-29T15:33:43.0670613Z [=========================              ] 64% Downloading cmake-3.22.1-linux.zip
+2026-12-29T15:33:43.0705443Z [=========================              ] 65% Downloading cmake-3.22.1-linux.zip
+2026-12-29T15:33:43.0745635Z [==========================             ] 65% Downloading cmake-3.22.1-linux.zip
+2026-12-29T15:33:43.0777295Z [==========================             ] 66% Downloading cmake-3.22.1-linux.zip
+2026-12-29T15:33:43.1169978Z [==========================             ] 66% Unzipping... android-ndk-r27c/CHAN
+2026-12-29T15:33:43.1247751Z [==========================             ] 66% Unzipping... bin/cmake            
+2026-12-29T15:33:43.1511540Z [==========================             ] 67% Unzipping... bin/cmake            
+2026-12-29T15:33:43.1794245Z [===========================            ] 68% Unzipping... bin/cmake            
+2026-12-29T15:33:43.2000851Z [===========================            ] 69% Unzipping... bin/cmake            
+2026-12-29T15:33:43.2036761Z [===========================            ] 69% Unzipping... bin/ctest            
+2026-12-29T15:33:43.2163921Z [===========================            ] 70% Unzipping... bin/ctest            
+2026-12-29T15:33:43.2295814Z [============================           ] 70% Unzipping... bin/ctest            
+2026-12-29T15:33:43.2567923Z [============================           ] 71% Unzipping... bin/ctest            
+2026-12-29T15:33:43.2804832Z [============================           ] 72% Unzipping... bin/ctest            
+2026-12-29T15:33:43.2880056Z [=============================          ] 73% Unzipping... bin/ctest            
+2026-12-29T15:33:43.3066708Z [=============================          ] 73% Unzipping... bin/cpack            
+2026-12-29T15:33:43.3322850Z [=============================          ] 74% Unzipping... bin/cpack            
+2026-12-29T15:33:43.3468286Z [=============================          ] 75% Unzipping... bin/cpack            
+2026-12-29T15:33:43.3576102Z [==============================         ] 75% Unzipping... bin/cpack            
+2026-12-29T15:33:43.3696471Z [==============================         ] 76% Unzipping... bin/cpack            
+2026-12-29T15:33:43.3703855Z [==============================         ] 76% Unzipping... share/vim/vimfiles/in
+2026-12-29T15:33:43.3708436Z [==============================         ] 76% Unzipping... share/vim/vimfiles/sy
+2026-12-29T15:33:43.3710964Z [==============================         ] 76% Unzipping... share/aclocal/cmake.m
+2026-12-29T15:33:43.3714814Z [==============================         ] 76% Unzipping... share/emacs/site-lisp
+2026-12-29T15:33:43.3718859Z [==============================         ] 76% Unzipping... share/cmake-3.22/incl
+2026-12-29T15:33:43.6599202Z [==============================         ] 76% Unzipping... share/cmake-3.22/Help
+2026-12-29T15:33:43.6676570Z [==============================         ] 76% Unzipping... share/cmake-3.22/Temp
+2026-12-29T15:33:43.6695671Z [==============================         ] 77% Unzipping... share/cmake-3.22/Temp
+2026-12-29T15:33:43.8260814Z [==============================         ] 77% Unzipping... share/cmake-3.22/Modu
+2026-12-29T15:33:43.8266175Z [==============================         ] 77% Unzipping... share/bash-completion
+2026-12-29T15:33:43.8269304Z [==============================         ] 77% Unzipping... doc/cmake-3.22/Copyri
+2026-12-29T15:33:43.8272239Z [==============================         ] 77% Unzipping... doc/cmake-3.22/cmzlib
+2026-12-29T15:33:43.8274509Z [==============================         ] 77% Unzipping... doc/cmake-3.22/cmzstd
+2026-12-29T15:33:43.8276415Z [==============================         ] 77% Unzipping... doc/cmake-3.22/cmnght
+2026-12-29T15:33:43.8278603Z [==============================         ] 77% Unzipping... doc/cmake-3.22/cmsys/
+2026-12-29T15:33:43.8280901Z [==============================         ] 77% Unzipping... doc/cmake-3.22/cmcurl
+2026-12-29T15:33:43.8282805Z [==============================         ] 77% Unzipping... doc/cmake-3.22/cmlibr
+2026-12-29T15:33:43.8285070Z [==============================         ] 77% Unzipping... doc/cmake-3.22/cmliba
+2026-12-29T15:33:43.8286998Z [==============================         ] 77% Unzipping... doc/cmake-3.22/cmlibl
+2026-12-29T15:33:43.8288906Z [==============================         ] 77% Unzipping... doc/cmake-3.22/cmlibu
+2026-12-29T15:33:43.8291247Z [==============================         ] 77% Unzipping... doc/openssl-1.1.1l/LI
+2026-12-29T15:33:43.8293173Z [==============================         ] 77% Unzipping... source.properties    
+2026-12-29T15:33:43.8316038Z [==============================         ] 77% Unzipping... bin/ninja            
+2026-12-29T15:33:43.8318462Z [==============================         ] 77% Unzipping... doc/ninja/LICENSE    
+2026-12-29T15:33:43.8322591Z [==============================         ] 77% Unzipping... share/cmake-3.22/Modu
+2026-12-29T15:33:43.8380883Z [==============================         ] 78% Unzipping... share/cmake-3.22/Modu
+2026-12-29T15:33:43.8381709Z [=======================================] 100% Unzipping... share/cmake-3.22/Mod
+2026-12-29T15:33:43.8429110Z 
+2026-12-29T15:33:43.8617663Z Installed CMake versions:
+2026-12-29T15:33:43.8648132Z 3.22.1
+2026-12-29T15:33:43.8648476Z 3.31.5
+2026-12-29T15:33:43.8648785Z 4.1.2
+2026-12-29T15:33:43.8653354Z Installed NDK versions:
+2026-12-29T15:33:43.8678787Z 27.2.12479018
+2026-12-29T15:33:43.8679161Z 27.3.13750724
+2026-12-29T15:33:43.8679421Z 29.0.14206865
+2026-12-29T15:33:43.8679650Z 30.0.16248370
+2026-12-29T15:33:43.8861065Z ##[group]Run gradle/actions/setup-gradle@v4
+2026-12-29T15:33:43.8861390Z with:
+2026-12-29T15:33:43.8861601Z   cache-disabled: false
+2026-12-29T15:33:43.8861835Z   cache-read-only: false
+2026-12-29T15:33:43.8862072Z   cache-write-only: false
+2026-12-29T15:33:43.8862324Z   cache-overwrite-existing: false
+2026-12-29T15:33:43.8862588Z   cache-cleanup: on-success
+2026-12-29T15:33:43.8862875Z   gradle-home-cache-includes: caches
+notifications
+
+2026-12-29T15:33:43.8863215Z   add-job-summary: always
+2026-12-29T15:33:43.8863465Z   add-job-summary-as-pr-comment: never
+2026-12-29T15:33:43.8863740Z   dependency-graph: disabled
+2026-12-29T15:33:43.8864042Z   dependency-graph-report-dir: dependency-graph-reports
+2026-12-29T15:33:43.8864401Z   dependency-graph-continue-on-failure: true
+2026-12-29T15:33:43.8864700Z   build-scan-publish: false
+2026-12-29T15:33:43.8864938Z   validate-wrappers: true
+2026-12-29T15:33:43.8865178Z   allow-snapshot-wrappers: false
+2026-12-29T15:33:43.8865488Z   gradle-home-cache-strict-match: false
+2026-12-29T15:33:43.8865770Z   workflow-job-context: null
+2026-12-29T15:33:43.8868024Z   github-token: ***
+2026-12-29T15:33:43.8868233Z env:
+2026-12-29T15:33:43.8868529Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/21.0.13-2/x64
+2026-12-29T15:33:43.8869010Z   JAVA_HOME_21_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/21.0.13-2/x64
+2026-12-29T15:33:43.8869395Z   MAVEN_ARGS: -ntp
+2026-12-29T15:33:43.8869629Z   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+2026-12-29T15:33:43.8869936Z   ANDROID_HOME: /usr/local/lib/android/sdk
+2026-12-29T15:33:43.8870198Z ##[endgroup]
+2026-12-29T15:33:44.2426799Z Merged default JDK locations into /home/runner/.m2/toolchains.xml
+2026-12-29T15:33:44.2428697Z Preparing cache for cleanup.
+2026-12-29T15:33:44.2433088Z ##[group]Restore Gradle state from cache
+2026-12-29T15:33:44.4988229Z Gradle User Home cache not found. Will initialize empty.
+2026-12-29T15:33:44.4989130Z ##[endgroup]
+2026-12-29T15:33:44.5595380Z ##[group]All Gradle Wrapper jars are valid
+2026-12-29T15:33:44.5596078Z 
+2026-12-29T15:33:44.5596469Z ##[endgroup]
+2026-12-29T15:33:44.5725015Z ##[group]Run chmod +x gradlew
+2026-12-29T15:33:44.5725310Z [36;1mchmod +x gradlew[0m
+2026-12-29T15:33:44.5762397Z shell: /usr/bin/bash -e {0}
+2026-12-29T15:33:44.5762645Z env:
+2026-12-29T15:33:44.5762950Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/21.0.13-2/x64
+2026-12-29T15:33:44.5763441Z   JAVA_HOME_21_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/21.0.13-2/x64
+2026-12-29T15:33:44.5764006Z   MAVEN_ARGS: -ntp
+2026-12-29T15:33:44.5764242Z   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+2026-12-29T15:33:44.5764544Z   ANDROID_HOME: /usr/local/lib/android/sdk
+2026-12-29T15:33:44.5764843Z   GRADLE_ACTION_ID: gradle/actions/setup-gradle
+2026-12-29T15:33:44.5765136Z   GRADLE_USER_HOME: /home/runner/.gradle
+2026-12-29T15:33:44.5765415Z   GRADLE_BUILD_ACTION_SETUP_COMPLETED: true
+2026-12-29T15:33:44.5765708Z   GRADLE_BUILD_ACTION_CACHE_RESTORED: true
+2026-12-29T15:33:44.5766137Z   DEVELOCITY_INJECTION_INIT_SCRIPT_NAME: gradle-actions.inject-develocity.init.gradle
+2026-12-29T15:33:44.5766649Z   DEVELOCITY_INJECTION_CUSTOM_VALUE: gradle-actions
+2026-12-29T15:33:44.5766960Z   GITHUB_DEPENDENCY_GRAPH_ENABLED: false
+2026-12-29T15:33:44.5767216Z ##[endgroup]
+2026-12-29T15:33:44.5852015Z chmod: cannot access 'gradlew': No such file or directory
+2026-12-29T15:33:44.5870704Z ##[error]Process completed with exit code 1.
+2026-12-29T15:33:44.6049909Z Post job cleanup.
+2026-12-29T15:33:44.8653061Z In post-action step
+2026-12-29T15:33:44.8665285Z ##[group]Stopping Gradle daemons
+2026-12-29T15:33:44.8666507Z ##[endgroup]
+2026-12-29T15:33:44.8717452Z ##[group]Provision Gradle >= 8.11
+2026-12-29T15:33:45.9320830Z Gradle version 9.9.4 is available at /usr/bin/gradle and >= 8.11. Not installing.
+2026-12-29T15:33:45.9322037Z ##[endgroup]
+2026-12-29T15:33:45.9324651Z ##[group]Executing Gradle to clean up caches
+2026-12-29T15:33:45.9325113Z Cleaning up caches last used before 1798558424242
+2026-12-29T15:33:45.9329855Z [command]/usr/bin/gradle -g /home/runner/.gradle -I init.gradle --info --no-daemon --no-scan --build-cache -DGITHUB_DEPENDENCY_GRAPH_ENABLED=false -DGRADLE_ACTIONS_SKIP_BUILD_RESULT_CAPTURE=true noop
+2026-12-29T15:33:46.3819330Z Initialized native services in: /home/runner/.gradle/native
+2026-12-29T15:33:46.3844012Z Initialized jansi services in: /home/runner/.gradle/native
+2026-12-29T15:33:46.6163680Z The current JVM process isn't compatible with build requirement. The maximum heap size is insufficient.
+2026-12-29T15:33:46.6164240Z 
+2026-12-29T15:33:46.8166466Z To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.9.4/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+2026-12-29T15:33:46.9186472Z Starting process 'Gradle build daemon'. Working directory: /home/runner/.gradle/daemon/9.9.4 Command: /usr/lib/jvm/temurin-21-jdk-amd64/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.invoke=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.prefs/java.util.prefs=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED --add-opens=java.base/java.nio.charset=ALL-UNNAMED --add-opens=java.base/java.net=ALL-UNNAMED --add-opens=java.base/java.util.concurrent=ALL-UNNAMED --add-opens=java.base/java.util.concurrent.atomic=ALL-UNNAMED --add-opens=java.xml/javax.xml.namespace=ALL-UNNAMED --add-opens=java.base/java.time=ALL-UNNAMED -XX:MaxMetaspaceSize=384m -XX:+HeapDumpOnOutOfMemoryError -Xms256m -Xmx512m -Dfile.encoding=UTF-8 -Duser.country -Duser.language=en -Duser.variant -cp /usr/share/gradle-9.9.4/lib/gradle-daemon-main-9.9.4.jar -javaagent:/usr/share/gradle-9.9.4/lib/agents/gradle-instrumentation-agent-9.9.4.jar org.gradle.launcher.daemon.bootstrap.GradleDaemon 9.9.4
+2026-12-29T15:33:46.9192151Z Successfully started process 'Gradle build daemon'
+2026-12-29T15:33:50.3161160Z An attempt to start the daemon took 3.434 secs.
+2026-12-29T15:33:50.4162216Z The client will now receive all logging from the daemon (pid: 2686). The daemon log file: /home/runner/.gradle/daemon/9.9.4/daemon-2686.out.log
+2026-12-29T15:33:50.4163517Z Daemon will be stopped at the end of the build 
+2026-12-29T15:33:51.4163572Z Using 4 worker leases.
+2026-12-29T15:33:51.5167560Z Operational build model parameters: {cachingModelBuilding=false, configurationCache=false, configurationCacheDisabledReason=null, configurationCacheParallelLoad=false, configurationCacheParallelStore=false, configureOnDemand=false, invalidateCoupledProjects=false, isolatedProjects=false, isolatedProjectsDiagnostics=false, isolatedProjectsDangerouslyIgnoreProblems=false, modelAsProjectDependency=false, modelBuilding=false, parallelModelBuilding=false, parallelProjectConfiguration=false, parallelProjectExecution=false, vintage=true}
+2026-12-29T15:33:52.2166209Z Received JVM installation metadata from '/usr/lib/jvm/temurin-21-jdk-amd64': {JAVA_HOME=/usr/lib/jvm/temurin-21-jdk-amd64, JAVA_VERSION=21.0.13.1, JAVA_VENDOR=Eclipse Adoptium, RUNTIME_NAME=OpenJDK Runtime Environment, RUNTIME_VERSION=21.0.13.1+2-LTS, VM_NAME=OpenJDK 64-Bit Server VM, VM_VERSION=21.0.13.1+2-LTS, VM_VENDOR=Eclipse Adoptium, OS_ARCH=amd64}
+2026-12-29T15:33:52.6191839Z Watching the file system is configured to be enabled if available
+2026-12-29T15:33:52.6193510Z Now considering [/home/runner/work/_temp/dummy-cleanup-project] as hierarchies to watch
+2026-12-29T15:33:52.6194570Z File system watching is active
+2026-12-29T15:33:53.3161868Z Caching disabled for Groovy DSL script compilation (cp_init) because:
+2026-12-29T15:33:53.3162407Z   Build cache is disabled
+2026-12-29T15:33:53.3162678Z   Not worth caching.
+2026-12-29T15:33:53.4161862Z Compiling initialization script '/home/runner/work/_temp/dummy-cleanup-project/init.gradle' using SubsetScriptTransformer.
+2026-12-29T15:33:54.3161576Z Caching disabled for Groovy DSL script compilation (init) because:
+2026-12-29T15:33:54.3162482Z   Build cache is disabled
+2026-12-29T15:33:54.3163121Z   Not worth caching.
+2026-12-29T15:33:54.3163805Z Compiling initialization script '/home/runner/work/_temp/dummy-cleanup-project/init.gradle' using BuildScriptTransformer.
+2026-12-29T15:33:55.1167129Z Caching disabled for Groovy DSL script compilation (cp_init) because:
+2026-12-29T15:33:55.1168194Z   Build cache is disabled
+2026-12-29T15:33:55.1169022Z   Not worth caching.
+2026-12-29T15:33:55.1170318Z Compiling initialization script '/home/runner/.gradle/init.d/gradle-actions.build-result-capture.init.gradle' using SubsetScriptTransformer.
+2026-12-29T15:33:55.8163703Z Caching disabled for Groovy DSL script compilation (init) because:
+2026-12-29T15:33:55.8171757Z   Build cache is disabled
+2026-12-29T15:33:55.8172541Z   Not worth caching.
+2026-12-29T15:33:55.8173803Z Compiling initialization script '/home/runner/.gradle/init.d/gradle-actions.build-result-capture.init.gradle' using BuildScriptTransformer.
+2026-12-29T15:33:56.2171784Z gradle/actions: Not capturing build results
+2026-12-29T15:33:56.2174930Z Caching disabled for Groovy DSL script compilation (cp_init) because:
+2026-12-29T15:33:56.2176255Z   Build cache is disabled
+2026-12-29T15:33:56.2176955Z   Not worth caching.
+2026-12-29T15:33:56.2178239Z Compiling initialization script '/home/runner/.gradle/init.d/gradle-actions.github-dependency-graph.init.gradle' using SubsetScriptTransformer.
+2026-12-29T15:33:56.3163173Z Caching disabled for Groovy DSL script compilation (init) because:
+2026-12-29T15:33:56.3164361Z   Build cache is disabled
+2026-12-29T15:33:56.3165049Z   Not worth caching.
+2026-12-29T15:33:56.3166348Z Compiling initialization script '/home/runner/.gradle/init.d/gradle-actions.github-dependency-graph.init.gradle' using BuildScriptTransformer.
+2026-12-29T15:33:56.4164502Z Caching disabled for Groovy DSL script compilation (cp_init) because:
+2026-12-29T15:33:56.4165849Z   Build cache is disabled
+2026-12-29T15:33:56.4166698Z   Not worth caching.
+2026-12-29T15:33:56.4168087Z Compiling initialization script '/home/runner/.gradle/init.d/gradle-actions.inject-develocity.init.gradle' using SubsetScriptTransformer.
+2026-12-29T15:33:57.2189331Z Caching disabled for Groovy DSL script compilation (init) because:
+2026-12-29T15:33:57.2211080Z   Build cache is disabled
+2026-12-29T15:33:57.2211582Z   Not worth caching.
+2026-12-29T15:33:57.2263529Z Compiling initialization script '/home/runner/.gradle/init.d/gradle-actions.inject-develocity.init.gradle' using BuildScriptTransformer.
+2026-12-29T15:33:57.5174540Z Starting Build
+2026-12-29T15:33:57.5201157Z Caching disabled for Groovy DSL script compilation (cp_settings) because:
+2026-12-29T15:33:57.5230910Z   Build cache is disabled
+2026-12-29T15:33:57.5251380Z   Not worth caching.
+2026-12-29T15:33:57.5256060Z Compiling settings file '/home/runner/work/_temp/dummy-cleanup-project/settings.gradle' using SubsetScriptTransformer.
+2026-12-29T15:33:57.5257610Z Caching disabled for Groovy DSL script compilation (settings) because:
+2026-12-29T15:33:57.5258541Z   Build cache is disabled
+2026-12-29T15:33:57.5259147Z   Not worth caching.
+2026-12-29T15:33:57.5260184Z Compiling settings file '/home/runner/work/_temp/dummy-cleanup-project/settings.gradle' using BuildScriptTransformer.
+2026-12-29T15:33:57.6191746Z Settings evaluated using settings file '/home/runner/work/_temp/dummy-cleanup-project/settings.gradle'.
+2026-12-29T15:33:57.6212264Z Using local directory build cache for the root build (location = /home/runner/.gradle/caches/build-cache-1, remove unused entries = older than 2026-12-29 15:33:44 UTC).
+2026-12-29T15:33:57.7173864Z Projects loaded. Root project using build file '/home/runner/work/_temp/dummy-cleanup-project/build.gradle'.
+2026-12-29T15:33:57.7176165Z Included projects: [root project 'dummy-cleanup-project']
+2026-12-29T15:33:58.1164420Z 
+2026-12-29T15:33:58.1186522Z > Configure project :
+2026-12-29T15:33:58.1187807Z Evaluating root project 'dummy-cleanup-project' using build file '/home/runner/work/_temp/dummy-cleanup-project/build.gradle'.
+2026-12-29T15:33:58.1189140Z Caching disabled for Groovy DSL script compilation (cp_proj) because:
+2026-12-29T15:33:58.1190019Z   Not worth caching.
+2026-12-29T15:33:58.1191220Z Compiling build file '/home/runner/work/_temp/dummy-cleanup-project/build.gradle' using SubsetScriptTransformer.
+2026-12-29T15:33:58.1192489Z Caching disabled for Groovy DSL script compilation (proj) because:
+2026-12-29T15:33:58.1193311Z   Not worth caching.
+2026-12-29T15:33:58.1194307Z Compiling build file '/home/runner/work/_temp/dummy-cleanup-project/build.gradle' using BuildScriptTransformer.
+2026-12-29T15:33:58.1195398Z All projects evaluated.
+2026-12-29T15:33:58.1195972Z Task name matched 'noop'
+2026-12-29T15:33:58.1196578Z Selected primary task 'noop' from project :
+2026-12-29T15:33:58.1197260Z Tasks to be executed: [task ':noop']
+2026-12-29T15:33:58.1197879Z Tasks that were excluded: []
+2026-12-29T15:33:58.2163072Z Resolve mutations for :noop (Thread[#51,Execution worker,5,main]) started.
+2026-12-29T15:33:58.2163869Z :noop (Thread[#51,Execution worker,5,main]) started.
+2026-12-29T15:33:58.2164223Z 
+2026-12-29T15:33:58.2167680Z > Task :noop UP-TO-DATE
+2026-12-29T15:33:58.2168294Z Skipping task ':noop' as it has no actions.
+2026-12-29T15:33:58.2873294Z 
+2026-12-29T15:33:58.2876729Z BUILD SUCCESSFUL in 12s
+2026-12-29T15:33:58.2877943Z Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.9.4/userguide/configuration_cache_enabling.html
+2026-12-29T15:33:58.4028604Z ##[endgroup]
+2026-12-29T15:33:58.4029066Z ##[group]Caching Gradle state
+2026-12-29T15:33:58.4471845Z [command]/usr/bin/tar --posix -cf cache.tzst --exclude cache.tzst -P -C /home/runner/work/baremetal.llm.munch/baremetal.llm.munch --files-from manifest.txt --use-compress-program zstdmt
+2026-12-29T15:33:58.4814553Z [command]/usr/bin/tar --posix -cf cache.tzst --exclude cache.tzst -P -C /home/runner/work/baremetal.llm.munch/baremetal.llm.munch --files-from manifest.txt --use-compress-program zstdmt
+2026-12-29T15:33:59.1284418Z Sent 90562 of 90562 (100.0%), 0.2 MBs/sec
+2026-12-29T15:33:59.1455701Z Sent 59705 of 59705 (100.0%), 0.1 MBs/sec
+2026-12-29T15:33:59.4452238Z Saved cache entry with key gradle-groovy-dsl-v1-4b8bcb1798c4d0e1b9c3268ead412a66 from /home/runner/.gradle/caches/*/groovy-dsl/*/ in 1001ms
+2026-12-29T15:33:59.4520851Z Saved cache entry with key gradle-instrumented-jars-v1-d12595ed16a5df8786ffe108df3cfe22 from /home/runner/.gradle/caches/jars-*/*/ in 1029ms
+2026-12-29T15:33:59.4637913Z [command]/usr/bin/tar --posix -cf cache.tzst --exclude cache.tzst -P -C /home/runner/work/baremetal.llm.munch/baremetal.llm.munch --files-from manifest.txt --use-compress-program zstdmt
+2026-12-29T15:34:00.0213461Z Sent 5894 of 5894 (100.0%), 0.0 MBs/sec
+2026-12-29T15:34:00.2899836Z Saved cache entry with key gradle-home-v1|Linux-X64|build-and-release[7a94a1f845f7b055f592702277ad353a]-87cf1a890e350cb9ac1fb7f16e4f10d35e6140e4 from /home/runner/.gradle/caches,/home/runner/.gradle/notifications,/home/runner/.gradle/.setup-gradle in 834ms
+2026-12-29T15:34:00.2902045Z ##[endgroup]
+2026-12-29T15:34:00.2906995Z Generating Job Summary
+2026-12-29T15:34:00.2918467Z Completed post-action step
+2026-12-29T15:34:00.3099652Z Post job cleanup.
+2026-12-29T15:34:00.4586054Z Post job cleanup.
+2026-12-29T15:34:00.5552592Z [command]/usr/bin/git version
+2026-12-29T15:34:00.5600777Z git version 2.56.1
+2026-12-29T15:34:00.5653346Z Temporarily overriding HOME='/home/runner/work/_temp/6edb2889-2d0d-4b4c-b6a5-df9802797ae7' before making global git config changes
+2026-12-29T15:34:00.5654789Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-29T15:34:00.5659690Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/baremetal.llm.munch/baremetal.llm.munch
+2026-12-29T15:34:00.5704316Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-29T15:34:00.5742233Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-29T15:34:00.6073762Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-29T15:34:00.6112070Z http.https://github.com/.extraheader
+2026-12-29T15:34:00.6123429Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-12-29T15:34:00.6164504Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-29T15:34:00.6529949Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-29T15:34:00.6581654Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-29T15:34:00.7062284Z Cleaning up orphan processes
+2026-12-29T15:34:00.7429726Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, gradle/actions/setup-gradle@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

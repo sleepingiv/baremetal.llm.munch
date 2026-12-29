@@ -64,9 +64,19 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
 
-      - name: Ensure gradlew is executable
-        run: chmod +x gradlew
+      - name: Select Gradle command
+        shell: bash
+        run: |
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            echo "GRADLE_CMD=./gradlew" >> "$GITHUB_ENV"
+          else
+            echo "gradlew not present in repo; using setup-gradle binary ($(command -v gradle))"
+            echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
+          fi
 
       - name: Ensure fallback debug keystore exists
         # app/build.gradle.kts references ${rootDir}/debug.keystore for debugConfig.
@@ -116,10 +126,10 @@ jobs:
           echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+        run: "$GRADLE_CMD" :app:testDebugUnitTest --no-daemon --stacktrace
 
       - name: Build release APK (with NDK C++ NEON/Vulkan engine)
-        run: ./gradlew :app:assembleRelease -Pmunch.native=true --no-daemon --stacktrace
+        run: "$GRADLE_CMD" :app:assembleRelease -Pmunch.native=true --no-daemon --stacktrace
 
       - name: Optional custom release signing
         env:
