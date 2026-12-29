@@ -113,11 +113,9 @@ jobs:
             PRERELEASE="false"
           fi
 
-          SHOULD_RELEASE="false"
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            SHOULD_RELEASE="true"
-          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.publish_release }}" = "true" ]; then
-            SHOULD_RELEASE="true"
+          SHOULD_RELEASE="true"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.publish_release }}" = "false" ]; then
+            SHOULD_RELEASE="false"
           fi
 
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -194,6 +192,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: "baremetal.llm ${{ steps.meta.outputs.tag }} (POCO F4 / munch)"
           prerelease: ${{ steps.meta.outputs.prerelease }}
           generate_release_notes: true
@@ -201,7 +200,7 @@ jobs:
             Automated Android release build for **POCO F4 (`munch`, Snapdragon 870 / SM8250-AC)**.
 
             - **Signing:** `${{ env.SIGNED_MODE }}`
-            - **Native engine:** `libmunch_engine.so` compiled with NDK r27 + CMake 3.22.1 (`arm64-v8a` `-march=armv8.2-a+dotprod+fp16`)
+            - **Native engine:** `libmunch_engine.so` compiled with Android NDK + CMake 3.22.1 (`arm64-v8a` `-march=armv8.2-a+dotprod+fp16`)
             - **Permissions:** Zero `INTERNET` or storage permissions (SAF import/export)
             - **Integrity:** Verify download with the attached `.sha256` file
           files: |
