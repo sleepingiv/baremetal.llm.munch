@@ -1,0 +1,6 @@
+{
+  "name": "baremetal.llm",
+  "description": "Local GGUF language model chat, benchmark runner, and telemetry console with a minimal phosphor-green terminal interface.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

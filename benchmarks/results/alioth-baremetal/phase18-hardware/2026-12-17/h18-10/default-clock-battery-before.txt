@@ -1,3 +1,0 @@
-  level: 100
-  temperature: 342
-  Capacity level: 5

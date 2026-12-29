@@ -1,0 +1,10 @@
+# JNI entry points are resolved by name from Kotlin (external fun) and are not
+# referenced from Java/Kotlin code that R8 can see, so keep the bridge class
+# and its native method names.
+-keep class org.baremetal.llm.engine.** { *; }
+-keep class org.baremetal.llm.data.ExportVerification { *; }
+-keep class org.baremetal.llm.data.SettingsValidationKt { *; }
+-keep class org.baremetal.llm.model.AppSettings { *; }
+-keepclasseswithmembernames class * {
+    native <methods>;
+}

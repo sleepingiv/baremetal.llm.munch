@@ -1,0 +1,21 @@
+baremetal.llm — Third-Party Notices
+
+This application includes the following open-source components:
+
+1. baremetal.llm (Apache License 2.0)
+   See LICENSE and NOTICE in app assets.
+
+2. Spleen bitmap font notice (BSD-2-Clause)
+   Copyright (c) 2018-2024, Frederic Cambus.
+   See SPLEEN-LICENSE.txt in app assets.
+
+3. AndroidX Jetpack Compose, Lifecycle, Activity, Core-KTX (Apache License 2.0)
+   Copyright The Android Open Source Project.
+
+4. Kotlin Standard Library & kotlinx.coroutines (Apache License 2.0)
+   Copyright JetBrains s.r.o.
+
+5. Google Fonts — Space Grotesk, JetBrains Mono, Inter (SIL Open Font License 1.1)
+   Bundled locally in app resources.
+
+Model weights are NOT redistributed in this APK.

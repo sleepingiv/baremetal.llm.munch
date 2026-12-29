@@ -1,5 +1,0 @@
-  AC powered: true
-  USB powered: false
-  level: 100
-  temperature: 342
-  Capacity level: 5

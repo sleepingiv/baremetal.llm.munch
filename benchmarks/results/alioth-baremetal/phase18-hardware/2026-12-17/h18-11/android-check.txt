@@ -1,3 +1,0 @@
-alioth
-_b
-ANDROID_OK
