@@ -180,12 +180,31 @@ std::string build_cpus_json() {
     return os.str();
 }
 
+std::string build_isa_json() {
+    const auto& f = munch::kernels::cpu_features();
+    std::ostringstream os;
+    os << "{\"asimd\":" << (munch::kernels::has_asimd() ? "true" : "false")
+       << ",\"dotprod\":" << (munch::kernels::has_neon_dotprod() ? "true" : "false")
+       << ",\"fp16\":" << (munch::kernels::has_fp16() ? "true" : "false")
+       << ",\"fphp\":" << ((f.compiled_fp16 && f.fphp) ? "true" : "false")
+       << ",\"hwcap_source\":\"" << json_escape(f.hwcap_source) << "\"}";
+    return os.str();
+}
+
 std::string build_provenance_json(const std::string& requested,
                                   const std::string& effective,
+                                  const std::string& active_kernel,
                                   uint64_t cpu_ops) {
+    const auto& f = munch::kernels::cpu_features();
     std::ostringstream os;
     os << "{\"requested_backend\":\"" << json_escape(requested) << "\""
        << ",\"effective_backend\":\"" << json_escape(effective) << "\""
+       << ",\"active_kernel_path\":\"" << json_escape(active_kernel) << "\""
+       << ",\"pool_mode\":\"" << munch::AffinityPool::kPoolMode << "\""
+       << ",\"asimd\":" << (munch::kernels::has_asimd() ? "true" : "false")
+       << ",\"dotprod\":" << (munch::kernels::has_neon_dotprod() ? "true" : "false")
+       << ",\"fp16\":" << (munch::kernels::has_fp16() ? "true" : "false")
+       << ",\"hwcap_source\":\"" << json_escape(f.hwcap_source) << "\""
        << ",\"accelerator_device_class\":null"
        << ",\"accelerator_ops\":0"
        << ",\"cpu_ops\":" << cpu_ops
@@ -310,12 +329,21 @@ Java_org_baremetal_llm_engine_NativeBridge_nativeModelInfo(JNIEnv* env, jclass, 
 JNIEXPORT jstring JNICALL
 Java_org_baremetal_llm_engine_NativeBridge_nativeBackendCapabilities(JNIEnv* env, jclass) {
     const auto vk = munch::probe_vulkan_runtime();
+    const auto& f = munch::kernels::cpu_features();
+    const bool has_dp = munch::kernels::has_neon_dotprod();
+    const bool has_simd = munch::kernels::has_asimd();
+    const bool has_hp = munch::kernels::has_fp16();
     std::ostringstream os;
     os << "{\"backends\":[\"aarch64\"";
     if (vk.available) os << ",\"vulkan\"";
     os << ",\"scalar\"],\"accelerator_device_class\":null"
-       << ",\"neon_dotprod\":" << (munch::kernels::has_neon_dotprod() ? "true" : "false")
-       << ",\"fp16\":" << (munch::kernels::has_fp16() ? "true" : "false")
+       << ",\"asimd\":" << (has_simd ? "true" : "false")
+       << ",\"dotprod\":" << (has_dp ? "true" : "false")
+       << ",\"neon_dotprod\":" << (has_dp ? "true" : "false")
+       << ",\"fp16\":" << (has_hp ? "true" : "false")
+       << ",\"fphp\":" << ((f.compiled_fp16 && f.fphp) ? "true" : "false")
+       << ",\"hwcap_source\":\"" << json_escape(f.hwcap_source) << "\""
+       << ",\"pool_mode\":\"" << munch::AffinityPool::kPoolMode << "\""
        << ",\"vulkan_api\":\"" << json_escape(vk.device_name) << "\"}";
     return new_java_string_utf8(env, os.str());
 }
@@ -592,7 +620,7 @@ Java_org_baremetal_llm_engine_NativeBridge_nativeGenerate(
        << ",\"scratch_bytes\":" << sess.scratch_bytes()
        << ",\"weight_bytes\":" << model.file.info().weight_bytes
        << ",\"execution_provenance\":"
-       << build_provenance_json(sess.backend(), model.effective_backend,
+       << build_provenance_json(sess.backend(), model.effective_backend, model.active_kernel,
                                 sess.cpu_ops().load(std::memory_order_relaxed))
        << "}";
     return new_java_string_utf8(env, os.str());
@@ -657,7 +685,7 @@ Java_org_baremetal_llm_engine_NativeBridge_nativeStats(JNIEnv* env, jclass, jlon
        << ",\"scratch_bytes\":" << sess.scratch_bytes()
        << ",\"weight_bytes\":" << model.file.info().weight_bytes
        << ",\"execution_provenance\":"
-       << build_provenance_json(sess.backend(), model.effective_backend,
+       << build_provenance_json(sess.backend(), model.effective_backend, model.active_kernel,
                                 entry->session->cpu_ops().load(std::memory_order_relaxed))
        << "}";
     return new_java_string_utf8(env, os.str());
@@ -667,7 +695,12 @@ JNIEXPORT jstring JNICALL
 Java_org_baremetal_llm_engine_NativeBridge_nativeMetrics(JNIEnv* env, jclass, jlong handle) {
     auto entry = get_session(handle);
     std::string req_backend = "aarch64";
-    std::string eff_backend = munch::kernels::has_neon_dotprod() ? "aarch64-neon-dotprod" : "aarch64";
+    std::string eff_backend = munch::kernels::has_neon_dotprod()
+        ? "aarch64-neon-dotprod"
+        : (munch::kernels::has_asimd() ? "aarch64-asimd" : "aarch64");
+    std::string active_kernel = munch::kernels::has_neon_dotprod()
+        ? "SDOT ready (no model loaded)"
+        : (munch::kernels::has_asimd() ? "ASIMD ready (no model loaded)" : "scalar");
     int workers = g_pool.worker_count();
     int ctx = 0;
     int pos = 0;
@@ -677,6 +710,7 @@ Java_org_baremetal_llm_engine_NativeBridge_nativeMetrics(JNIEnv* env, jclass, jl
         active = true;
         req_backend = entry->session->backend();
         eff_backend = entry->model->effective_backend;
+        active_kernel = entry->model->active_kernel;
         workers = entry->session->workers();
         ctx = entry->session->context_len();
         pos = entry->session->position();
@@ -685,6 +719,9 @@ Java_org_baremetal_llm_engine_NativeBridge_nativeMetrics(JNIEnv* env, jclass, jl
     std::ostringstream os;
     os << "{\"session_active\":" << (active ? "true" : "false")
        << ",\"backend\":\"" << json_escape(eff_backend) << "\""
+       << ",\"pool_mode\":\"" << munch::AffinityPool::kPoolMode << "\""
+       << ",\"active_kernel_path\":\"" << json_escape(active_kernel) << "\""
+       << ",\"isa\":" << build_isa_json()
        << ",\"workers\":" << workers
        << ",\"position\":" << pos
        << ",\"context_len\":" << ctx
@@ -696,7 +733,7 @@ Java_org_baremetal_llm_engine_NativeBridge_nativeMetrics(JNIEnv* env, jclass, jl
        << ",\"cpus\":" << build_cpus_json()
        << ",\"affinity_mask\":" << g_pool.affinity_mask()
        << ",\"execution_provenance\":"
-       << build_provenance_json(req_backend, eff_backend, cpu_ops)
+       << build_provenance_json(req_backend, eff_backend, active_kernel, cpu_ops)
        << "}";
     return new_java_string_utf8(env, os.str());
 }
@@ -873,7 +910,7 @@ Java_org_baremetal_llm_engine_NativeBridge_nativeRunBenchmark(
        << ",\"seed\":" << seed << "}}"
        << ",\"runs\":" << runs_os.str()
        << ",\"execution_provenance\":"
-       << build_provenance_json(req_backend, model->effective_backend,
+       << build_provenance_json(req_backend, model->effective_backend, model->active_kernel,
                                 sess.cpu_ops().load(std::memory_order_relaxed))
        << "}";
     return new_java_string_utf8(env, os.str());

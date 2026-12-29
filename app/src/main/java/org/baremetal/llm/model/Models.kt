@@ -154,6 +154,12 @@ data class ExecutionProvenance(
     val present: Boolean = false,
     val requestedBackend: String? = null,
     val effectiveBackend: String? = null,
+    val activeKernelPath: String? = null,
+    val poolMode: String? = null,
+    val asimd: Boolean? = null,
+    val dotprod: Boolean? = null,
+    val fp16: Boolean? = null,
+    val hwcapSource: String? = null,
     val acceleratorDeviceClass: String? = null,
     val acceleratorOps: Long? = null,
     val cpuOps: Long? = null,
@@ -161,9 +167,20 @@ data class ExecutionProvenance(
     val lastFallbackReason: String? = null,
 )
 
+data class RuntimeIsaFlags(
+    val asimd: Boolean? = null,
+    val dotprod: Boolean? = null,
+    val fp16: Boolean? = null,
+    val fphp: Boolean? = null,
+    val hwcapSource: String? = null,
+)
+
 data class TelemetrySnapshot(
     val sessionActive: Boolean = false,
     val backend: String = "",
+    val poolMode: String? = null,
+    val activeKernelPath: String? = null,
+    val isa: RuntimeIsaFlags = RuntimeIsaFlags(),
     val workers: Int = 0,
     val position: Int = 0,
     val contextLen: Int = 0,

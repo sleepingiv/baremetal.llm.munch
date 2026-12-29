@@ -17,12 +17,16 @@ target_compile_options(munch_engine PRIVATE
     -Wextra
     -Wno-unused-parameter
     -fvisibility=hidden
+    -fno-math-errno
+    -fno-trapping-math
 )
 
 if(ANDROID_ABI STREQUAL "arm64-v8a")
-    # Snapdragon 870 (SM8250-AC / Kryo 585) supports ARMv8.2-A + DotProd + FP16.
+    # Snapdragon 870 (SM8250-AC / Kryo 585 = Cortex-A77 Prime/Gold + A55 Silver)
+    # supports ARMv8.2-A + ASIMD + DotProd (SDOT/UDOT) + FP16.
     target_compile_options(munch_engine PRIVATE
         -march=armv8.2-a+dotprod+fp16
+        -mtune=cortex-a77
     )
 endif()
 

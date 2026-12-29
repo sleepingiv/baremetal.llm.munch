@@ -25,12 +25,27 @@ private fun JSONObject.provenanceLongOrNull(key: String): Long? {
  * (old native library or old saved record) stays unknown; it is never filled
  * in from the record's `backend` key or any default.
  */
+private fun JSONObject.provenanceBoolOrNull(key: String): Boolean? {
+    if (!has(key) || isNull(key)) return null
+    return try {
+        optBoolean(key)
+    } catch (_: Throwable) {
+        null
+    }
+}
+
 fun parseExecutionProvenance(record: JSONObject): ExecutionProvenance {
     val provenance = record.optJSONObject("execution_provenance") ?: return ExecutionProvenance()
     return ExecutionProvenance(
         present = true,
         requestedBackend = provenance.provenanceStringOrNull("requested_backend"),
         effectiveBackend = provenance.provenanceStringOrNull("effective_backend"),
+        activeKernelPath = provenance.provenanceStringOrNull("active_kernel_path"),
+        poolMode = provenance.provenanceStringOrNull("pool_mode"),
+        asimd = provenance.provenanceBoolOrNull("asimd"),
+        dotprod = provenance.provenanceBoolOrNull("dotprod"),
+        fp16 = provenance.provenanceBoolOrNull("fp16"),
+        hwcapSource = provenance.provenanceStringOrNull("hwcap_source"),
         acceleratorDeviceClass = provenance.provenanceStringOrNull("accelerator_device_class"),
         acceleratorOps = provenance.provenanceLongOrNull("accelerator_ops"),
         cpuOps = provenance.provenanceLongOrNull("cpu_ops"),

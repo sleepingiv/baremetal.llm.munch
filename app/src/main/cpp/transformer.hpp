@@ -57,7 +57,7 @@ struct TransformerWeights {
         token_embd = file.find_tensor("token_embd.weight");
         output_norm = file.find_tensor("output_norm.weight");
         output = file.find_tensor("output.weight");
-        if (!output) output = token_embd; // tied embeddings
+        if (!output) output = token_embd;
 
         auto check_tensor = [&](const GgufTensor* t, const std::string& label, bool is_matrix = false) -> bool {
             if (!t) {
@@ -122,6 +122,7 @@ struct LoadedModel {
     TransformerWeights weights;
     std::string requested_backend = "aarch64";
     std::string effective_backend = "aarch64";
+    std::string active_kernel = "scalar";
     int64_t load_ns = 0;
     std::vector<float> output_norm_f32;
     std::vector<std::vector<float>> attn_norm_f32;
@@ -137,6 +138,8 @@ struct LoadedModel {
         requested_backend = backend.empty() ? "aarch64" : backend;
         if (kernels::has_neon_dotprod()) {
             effective_backend = "aarch64-neon-dotprod";
+        } else if (kernels::has_asimd()) {
+            effective_backend = "aarch64-asimd";
         } else {
             effective_backend = "aarch64";
         }
@@ -144,7 +147,10 @@ struct LoadedModel {
         if (!tokenizer.init(file, err)) return false;
         if (!weights.bind(file, err)) return false;
 
-        // Pre-dequantize tiny 1D norm & bias vectors once for fast zero-overhead access.
+        if (!weights.layers.empty() && weights.layers[0].ffn_gate) {
+            active_kernel = kernels::active_kernel_label(weights.layers[0].ffn_gate->type);
+        }
+
         auto to_f32 = [](const GgufTensor* t, std::vector<float>& dst) {
             if (!t) return;
             const size_t n = static_cast<size_t>(t->ne(0));
@@ -172,7 +178,6 @@ struct LoadedModel {
             to_f32(lw.attn_v_bias, v_bias_f32[l]);
         }
 
-        // Precompute RoPE inverse frequencies.
         const int32_t rdim = std::max(2, file.info().rope_dim);
         const size_t half = static_cast<size_t>(rdim / 2);
         inv_freq.resize(half);
@@ -221,7 +226,7 @@ public:
         const size_t nl = static_cast<size_t>(info.n_layers);
         const size_t vocab = static_cast<size_t>(info.vocab_size);
 
-        // FP16 KV cache cuts RAM usage 2x on phone devices.
+        // FP16 KV cache halves RAM bandwidth & footprint on mobile SoCs.
         const size_t kv_elems = nl * static_cast<size_t>(context_len_) * kv_dim;
         k_cache_.assign(kv_elems, 0);
         v_cache_.assign(kv_elems, 0);
@@ -232,20 +237,22 @@ public:
         q_.assign(q_dim, 0.0f);
         k_.assign(kv_dim, 0.0f);
         v_.assign(kv_dim, 0.0f);
-        att_.assign(static_cast<size_t>(context_len_), 0.0f);
+        worker_att_.assign(static_cast<size_t>(workers_) * static_cast<size_t>(context_len_), 0.0f);
         att_out_.assign(q_dim, 0.0f);
         hb_.assign(hdim, 0.0f);
         hb2_.assign(hdim, 0.0f);
         logits_.assign(vocab, 0.0f);
 
-        const size_t max_q8_cols = std::max({dim, q_dim, hdim});
-        x_q8_.resize((max_q8_cols + 31) / 32);
+        const size_t max_cols = std::max({dim, q_dim, hdim});
+        x_q8_.resize((max_cols + 31) / 32);
+        x_q8k_.resize((max_cols + 255) / 256);
 
         kv_cache_bytes_ = static_cast<uint64_t>(kv_elems * 2 * sizeof(uint16_t));
         scratch_bytes_ = static_cast<uint64_t>(
             (x_.size() + xb_.size() + xb2_.size() + q_.size() + k_.size() + v_.size() +
-             att_.size() + att_out_.size() + hb_.size() + hb2_.size() + logits_.size()) * sizeof(float) +
-            x_q8_.size() * sizeof(kernels::BlockQ8_0));
+             worker_att_.size() + att_out_.size() + hb_.size() + hb2_.size() + logits_.size()) * sizeof(float) +
+            x_q8_.size() * sizeof(kernels::BlockQ8_0) +
+            x_q8k_.size() * sizeof(kernels::BlockQ8_K));
 
         position_ = 0;
         turns_seen_ = 0;
@@ -261,17 +268,9 @@ public:
         cancel_requested_.store(false, std::memory_order_release);
     }
 
-    void request_cancel() {
-        cancel_requested_.store(true, std::memory_order_release);
-    }
-
-    void clear_cancel() {
-        cancel_requested_.store(false, std::memory_order_release);
-    }
-
-    bool is_cancelled() const {
-        return cancel_requested_.load(std::memory_order_acquire);
-    }
+    void request_cancel() { cancel_requested_.store(true, std::memory_order_release); }
+    void clear_cancel() { cancel_requested_.store(false, std::memory_order_release); }
+    bool is_cancelled() const { return cancel_requested_.load(std::memory_order_acquire); }
 
     int32_t context_len() const { return context_len_; }
     int32_t workers() const { return workers_; }
@@ -337,6 +336,7 @@ public:
         const float attn_scale = 1.0f / std::sqrt(static_cast<float>(head_dim));
         const int32_t rdim = std::min(info.rope_dim, head_dim);
         const int32_t rope_half = rdim / 2;
+        const bool use_dp = kernels::has_neon_dotprod();
 
         if (token < 0 || token >= info.vocab_size || pos < 0 || pos >= context_len_) {
             return false;
@@ -353,34 +353,58 @@ public:
             const auto& lw = model_->weights.layers[static_cast<size_t>(l)];
             const size_t ls = static_cast<size_t>(l);
 
-            // Attention RMSNorm
+            // Attention RMSNorm (ASIMD vectorized)
             kernels::rms_norm(xb_.data(), x_.data(), model_->attn_norm_f32[ls].data(),
                               static_cast<size_t>(dim), eps);
 
-            // Quantize activation once if any Q/K/V weight uses Q8_0 dot product.
-            const bool need_q8 = kernels::type_uses_q8(lw.attn_q->type) ||
-                                 kernels::type_uses_q8(lw.attn_k->type) ||
-                                 kernels::type_uses_q8(lw.attn_v->type);
-            if (need_q8) {
-                kernels::quantize_row_q8_0(xb_.data(), x_q8_.data(), static_cast<size_t>(dim));
+            // Quantize activation once for all three Q/K/V projections.
+            if (use_dp) {
+                const bool need_q8 = kernels::type_uses_q8(lw.attn_q->type) ||
+                                     kernels::type_uses_q8(lw.attn_k->type) ||
+                                     kernels::type_uses_q8(lw.attn_v->type);
+                const bool need_q8k = kernels::type_uses_q8_k(lw.attn_q->type) ||
+                                      kernels::type_uses_q8_k(lw.attn_k->type) ||
+                                      kernels::type_uses_q8_k(lw.attn_v->type);
+                if (need_q8) kernels::quantize_row_q8_0(xb_.data(), x_q8_.data(), static_cast<size_t>(dim));
+                if (need_q8k) kernels::quantize_row_q8_K(xb_.data(), x_q8k_.data(), static_cast<size_t>(dim));
             }
 
-            matmul(q_.data(), *lw.attn_q, xb_.data(), static_cast<size_t>(dim),
-                   static_cast<size_t>(q_dim), pool);
-            matmul(k_.data(), *lw.attn_k, xb_.data(), static_cast<size_t>(dim),
-                   static_cast<size_t>(kv_dim), pool);
-            matmul(v_.data(), *lw.attn_v, xb_.data(), static_cast<size_t>(dim),
-                   static_cast<size_t>(kv_dim), pool);
+            // Fused Q + K + V projection (1 barrier instead of 3!)
+            const int32_t total_qkv = q_dim + kv_dim + kv_dim;
+            pool.parallel_for(total_qkv, [&](int s, int e, int) {
+                if (s < q_dim) {
+                    const int qe = std::min(e, q_dim);
+                    kernels::dot_row_range(lw.attn_q->type, lw.attn_q->data, lw.attn_q->row_bytes(),
+                                           q_.data(), s, qe, xb_.data(), x_q8_.data(), x_q8k_.data(),
+                                           static_cast<size_t>(dim));
+                }
+                const int k_lo = std::max(s, q_dim) - q_dim;
+                const int k_hi = std::min(e, q_dim + kv_dim) - q_dim;
+                if (k_lo < k_hi) {
+                    kernels::dot_row_range(lw.attn_k->type, lw.attn_k->data, lw.attn_k->row_bytes(),
+                                           k_.data(), k_lo, k_hi, xb_.data(), x_q8_.data(), x_q8k_.data(),
+                                           static_cast<size_t>(dim));
+                }
+                const int v_base = q_dim + kv_dim;
+                const int v_lo = std::max(s, v_base) - v_base;
+                const int v_hi = e - v_base;
+                if (v_lo < v_hi) {
+                    kernels::dot_row_range(lw.attn_v->type, lw.attn_v->data, lw.attn_v->row_bytes(),
+                                           v_.data(), v_lo, v_hi, xb_.data(), x_q8_.data(), x_q8k_.data(),
+                                           static_cast<size_t>(dim));
+                }
+            });
+            cpu_ops_.fetch_add(3, std::memory_order_relaxed);
 
-            // Optional biases (Qwen2/Qwen2.5)
+            // Optional biases (ASIMD vectorized)
             if (!model_->q_bias_f32[ls].empty()) {
-                for (int32_t i = 0; i < q_dim; ++i) q_[static_cast<size_t>(i)] += model_->q_bias_f32[ls][static_cast<size_t>(i)];
+                kernels::vec_add_inplace(q_.data(), model_->q_bias_f32[ls].data(), static_cast<size_t>(q_dim));
             }
             if (!model_->k_bias_f32[ls].empty()) {
-                for (int32_t i = 0; i < kv_dim; ++i) k_[static_cast<size_t>(i)] += model_->k_bias_f32[ls][static_cast<size_t>(i)];
+                kernels::vec_add_inplace(k_.data(), model_->k_bias_f32[ls].data(), static_cast<size_t>(kv_dim));
             }
             if (!model_->v_bias_f32[ls].empty()) {
-                for (int32_t i = 0; i < kv_dim; ++i) v_[static_cast<size_t>(i)] += model_->v_bias_f32[ls][static_cast<size_t>(i)];
+                kernels::vec_add_inplace(v_.data(), model_->v_bias_f32[ls].data(), static_cast<size_t>(kv_dim));
             }
 
             // Optional Q/K RMSNorm (Qwen3 / Gemma3)
@@ -405,18 +429,17 @@ public:
             apply_rope_heads(q_.data(), n_heads, head_dim, rope_half, pos, info.neox_rope);
             apply_rope_heads(k_.data(), n_kv_heads, head_dim, rope_half, pos, info.neox_rope);
 
-            // Store K, V in FP16 KV cache
+            // Store K, V into FP16 KV cache (ASIMD FP16 vectorized)
             const size_t layer_base = ls * static_cast<size_t>(context_len_) * static_cast<size_t>(kv_dim);
             const size_t kv_off = layer_base + static_cast<size_t>(pos) * static_cast<size_t>(kv_dim);
-            for (int32_t i = 0; i < kv_dim; ++i) {
-                k_cache_[kv_off + static_cast<size_t>(i)] = kernels::fp32_to_fp16(k_[static_cast<size_t>(i)]);
-                v_cache_[kv_off + static_cast<size_t>(i)] = kernels::fp32_to_fp16(v_[static_cast<size_t>(i)]);
-            }
+            kernels::store_fp16_row(k_cache_.data() + kv_off, k_.data(), static_cast<size_t>(kv_dim));
+            kernels::store_fp16_row(v_cache_.data() + kv_off, v_.data(), static_cast<size_t>(kv_dim));
 
-            // Multi-head attention (GQA-aware)
+            // Multi-head attention (GQA-aware, preallocated scratch, ASIMD FP16)
             const int32_t seq_len = pos + 1;
-            pool.parallel_for(n_heads, [&](int h_start, int h_end, int) {
-                std::vector<float> local_att(static_cast<size_t>(seq_len));
+            pool.parallel_for(n_heads, [&](int h_start, int h_end, int tid) {
+                const size_t safe_tid = (tid >= 0 && tid < workers_) ? static_cast<size_t>(tid) : 0;
+                float* local_att = worker_att_.data() + safe_tid * static_cast<size_t>(context_len_);
                 for (int32_t h = h_start; h < h_end; ++h) {
                     const float* qh = q_.data() + h * head_dim;
                     const int32_t kv_h = h / kv_mul;
@@ -426,19 +449,15 @@ public:
                     for (int32_t t = 0; t < seq_len; ++t) {
                         const uint16_t* kh = k_cache_.data() + layer_base +
                                              static_cast<size_t>(t) * static_cast<size_t>(kv_dim) + kv_h_off;
-                        float dot = 0.0f;
-                        for (int32_t d = 0; d < head_dim; ++d) {
-                            dot += qh[d] * kernels::fp16_to_fp32(kh[d]);
-                        }
-                        const float s = dot * attn_scale;
-                        local_att[static_cast<size_t>(t)] = s;
+                        const float s = kernels::dot_f32_f16_head(qh, kh, static_cast<size_t>(head_dim)) * attn_scale;
+                        local_att[t] = s;
                         if (s > max_s) max_s = s;
                     }
 
                     float sum_e = 0.0f;
                     for (int32_t t = 0; t < seq_len; ++t) {
-                        const float e = std::exp(local_att[static_cast<size_t>(t)] - max_s);
-                        local_att[static_cast<size_t>(t)] = e;
+                        const float e = std::exp(local_att[t] - max_s);
+                        local_att[t] = e;
                         sum_e += e;
                     }
                     const float inv_sum = (sum_e > 0.0f) ? (1.0f / sum_e) : 0.0f;
@@ -446,57 +465,88 @@ public:
                     float* oh = att_out_.data() + h * head_dim;
                     std::memset(oh, 0, static_cast<size_t>(head_dim) * sizeof(float));
                     for (int32_t t = 0; t < seq_len; ++t) {
-                        const float a = local_att[static_cast<size_t>(t)] * inv_sum;
+                        const float a = local_att[t] * inv_sum;
                         const uint16_t* vh = v_cache_.data() + layer_base +
                                              static_cast<size_t>(t) * static_cast<size_t>(kv_dim) + kv_h_off;
-                        for (int32_t d = 0; d < head_dim; ++d) {
-                            oh[d] += a * kernels::fp16_to_fp32(vh[d]);
-                        }
+                        kernels::axpy_f16_to_f32_head(oh, vh, a, static_cast<size_t>(head_dim));
                     }
                 }
             });
 
-            // Output projection + residual
-            if (kernels::type_uses_q8(lw.attn_output->type)) {
-                kernels::quantize_row_q8_0(att_out_.data(), x_q8_.data(), static_cast<size_t>(q_dim));
+            // Output projection + residual (ASIMD vectorized)
+            if (use_dp) {
+                if (kernels::type_uses_q8(lw.attn_output->type)) {
+                    kernels::quantize_row_q8_0(att_out_.data(), x_q8_.data(), static_cast<size_t>(q_dim));
+                } else if (kernels::type_uses_q8_k(lw.attn_output->type)) {
+                    kernels::quantize_row_q8_K(att_out_.data(), x_q8k_.data(), static_cast<size_t>(q_dim));
+                }
             }
             matmul(xb2_.data(), *lw.attn_output, att_out_.data(), static_cast<size_t>(q_dim),
                    static_cast<size_t>(dim), pool);
-            for (int32_t i = 0; i < dim; ++i) x_[static_cast<size_t>(i)] += xb2_[static_cast<size_t>(i)];
+            kernels::vec_add_inplace(x_.data(), xb2_.data(), static_cast<size_t>(dim));
 
-            // FFN RMSNorm
+            // FFN RMSNorm (ASIMD vectorized)
             kernels::rms_norm(xb_.data(), x_.data(), model_->ffn_norm_f32[ls].data(),
                               static_cast<size_t>(dim), eps);
 
-            // SwiGLU FFN
-            if (kernels::type_uses_q8(lw.ffn_gate->type) || kernels::type_uses_q8(lw.ffn_up->type)) {
-                kernels::quantize_row_q8_0(xb_.data(), x_q8_.data(), static_cast<size_t>(dim));
+            // Quantize activation once for Gate + Up projections.
+            if (use_dp) {
+                const bool need_q8 = kernels::type_uses_q8(lw.ffn_gate->type) ||
+                                     kernels::type_uses_q8(lw.ffn_up->type);
+                const bool need_q8k = kernels::type_uses_q8_k(lw.ffn_gate->type) ||
+                                      kernels::type_uses_q8_k(lw.ffn_up->type);
+                if (need_q8) kernels::quantize_row_q8_0(xb_.data(), x_q8_.data(), static_cast<size_t>(dim));
+                if (need_q8k) kernels::quantize_row_q8_K(xb_.data(), x_q8k_.data(), static_cast<size_t>(dim));
             }
-            matmul(hb_.data(), *lw.ffn_gate, xb_.data(), static_cast<size_t>(dim),
-                   static_cast<size_t>(hdim), pool);
-            matmul(hb2_.data(), *lw.ffn_up, xb_.data(), static_cast<size_t>(dim),
-                   static_cast<size_t>(hdim), pool);
+
+            // Fused Gate + Up projection (1 barrier instead of 2!)
+            const int32_t total_gu = hdim + hdim;
+            pool.parallel_for(total_gu, [&](int s, int e, int) {
+                if (s < hdim) {
+                    const int ge = std::min(e, hdim);
+                    kernels::dot_row_range(lw.ffn_gate->type, lw.ffn_gate->data, lw.ffn_gate->row_bytes(),
+                                           hb_.data(), s, ge, xb_.data(), x_q8_.data(), x_q8k_.data(),
+                                           static_cast<size_t>(dim));
+                }
+                const int u_lo = std::max(s, hdim) - hdim;
+                const int u_hi = e - hdim;
+                if (u_lo < u_hi) {
+                    kernels::dot_row_range(lw.ffn_up->type, lw.ffn_up->data, lw.ffn_up->row_bytes(),
+                                           hb2_.data(), u_lo, u_hi, xb_.data(), x_q8_.data(), x_q8k_.data(),
+                                           static_cast<size_t>(dim));
+                }
+            });
+            cpu_ops_.fetch_add(2, std::memory_order_relaxed);
+
+            // ASIMD SwiGLU activation
             kernels::silu_mul(hb_.data(), hb_.data(), hb2_.data(), static_cast<size_t>(hdim));
 
             // Down projection + residual
-            if (kernels::type_uses_q8(lw.ffn_down->type)) {
-                kernels::quantize_row_q8_0(hb_.data(), x_q8_.data(), static_cast<size_t>(hdim));
+            if (use_dp) {
+                if (kernels::type_uses_q8(lw.ffn_down->type)) {
+                    kernels::quantize_row_q8_0(hb_.data(), x_q8_.data(), static_cast<size_t>(hdim));
+                } else if (kernels::type_uses_q8_k(lw.ffn_down->type)) {
+                    kernels::quantize_row_q8_K(hb_.data(), x_q8k_.data(), static_cast<size_t>(hdim));
+                }
             }
             matmul(xb2_.data(), *lw.ffn_down, hb_.data(), static_cast<size_t>(hdim),
                    static_cast<size_t>(dim), pool);
-            for (int32_t i = 0; i < dim; ++i) x_[static_cast<size_t>(i)] += xb2_[static_cast<size_t>(i)];
+            kernels::vec_add_inplace(x_.data(), xb2_.data(), static_cast<size_t>(dim));
         }
 
         position_ = pos + 1;
-
         if (!compute_logits) return true;
 
         // 3. Final RMSNorm + LM head
         kernels::rms_norm(xb_.data(), x_.data(), model_->output_norm_f32.data(),
                           static_cast<size_t>(dim), eps);
         const auto* lm = model_->weights.output;
-        if (kernels::type_uses_q8(lm->type)) {
-            kernels::quantize_row_q8_0(xb_.data(), x_q8_.data(), static_cast<size_t>(dim));
+        if (use_dp) {
+            if (kernels::type_uses_q8(lm->type)) {
+                kernels::quantize_row_q8_0(xb_.data(), x_q8_.data(), static_cast<size_t>(dim));
+            } else if (kernels::type_uses_q8_k(lm->type)) {
+                kernels::quantize_row_q8_K(xb_.data(), x_q8k_.data(), static_cast<size_t>(dim));
+            }
         }
         matmul(logits_.data(), *lm, xb_.data(), static_cast<size_t>(dim),
                static_cast<size_t>(info.vocab_size), pool);
@@ -508,15 +558,7 @@ public:
         if (n <= 0) return 0;
 
         if (temperature <= 1e-5f || top_k == 1) {
-            int32_t best = 0;
-            float best_val = logits_[0];
-            for (int32_t i = 1; i < n; ++i) {
-                if (logits_[static_cast<size_t>(i)] > best_val) {
-                    best_val = logits_[static_cast<size_t>(i)];
-                    best = i;
-                }
-            }
-            return best;
+            return kernels::argmax_f32(logits_.data(), n);
         }
 
         struct Cand { float val; int32_t id; };
@@ -539,11 +581,9 @@ public:
 
         int32_t active = k;
         if (top_p > 0.0f && top_p < 1.0f) {
-            float cum = 0.0f;
-            float kept_sum = 0.0f;
+            float cum = 0.0f, kept_sum = 0.0f;
             for (int32_t i = 0; i < k; ++i) {
-                const float p = cands[static_cast<size_t>(i)].val / sum;
-                cum += p;
+                cum += cands[static_cast<size_t>(i)].val / sum;
                 kept_sum += cands[static_cast<size_t>(i)].val;
                 active = i + 1;
                 if (cum >= top_p) break;
@@ -591,10 +631,9 @@ private:
         const uint8_t* base = w.data;
         const uint32_t type = w.type;
         const kernels::BlockQ8_0* xq = x_q8_.data();
+        const kernels::BlockQ8_K* xqk = x_q8k_.data();
         pool.parallel_for(static_cast<int>(rows), [&](int r_start, int r_end, int) {
-            for (int r = r_start; r < r_end; ++r) {
-                out[r] = kernels::dot_row(type, base + static_cast<size_t>(r) * rb, x, xq, cols);
-            }
+            kernels::dot_row_range(type, base, rb, out, r_start, r_end, x, xq, xqk, cols);
         });
         cpu_ops_.fetch_add(1, std::memory_order_relaxed);
     }
@@ -621,12 +660,13 @@ private:
     std::vector<float> q_;
     std::vector<float> k_;
     std::vector<float> v_;
-    std::vector<float> att_;
+    std::vector<float> worker_att_;
     std::vector<float> att_out_;
     std::vector<float> hb_;
     std::vector<float> hb2_;
     std::vector<float> logits_;
     std::vector<kernels::BlockQ8_0> x_q8_;
+    std::vector<kernels::BlockQ8_K> x_q8k_;
 };
 
 } // namespace munch

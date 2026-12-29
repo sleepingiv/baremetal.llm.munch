@@ -1,6 +1,7 @@
 package org.baremetal.llm.data
 
 import org.baremetal.llm.model.CpuCore
+import org.baremetal.llm.model.RuntimeIsaFlags
 import org.baremetal.llm.model.TelemetryInference
 import org.baremetal.llm.model.TelemetryMemory
 import org.baremetal.llm.model.TelemetrySnapshot
@@ -49,9 +50,36 @@ fun parseTelemetry(json: String): TelemetrySnapshot {
             )
         }
     }
+    val isaObj = root.optJSONObject("isa")
+    val isa = if (isaObj != null) {
+        RuntimeIsaFlags(
+            asimd = if (isaObj.has("asimd") && !isaObj.isNull("asimd")) isaObj.optBoolean("asimd") else null,
+            dotprod = if (isaObj.has("dotprod") && !isaObj.isNull("dotprod")) isaObj.optBoolean("dotprod") else null,
+            fp16 = if (isaObj.has("fp16") && !isaObj.isNull("fp16")) isaObj.optBoolean("fp16") else null,
+            fphp = if (isaObj.has("fphp") && !isaObj.isNull("fphp")) isaObj.optBoolean("fphp") else null,
+            hwcapSource = if (isaObj.has("hwcap_source") && !isaObj.isNull("hwcap_source")) {
+                isaObj.optString("hwcap_source").trim().ifEmpty { null }
+            } else {
+                null
+            },
+        )
+    } else {
+        RuntimeIsaFlags()
+    }
     return TelemetrySnapshot(
         sessionActive = root.optBoolean("session_active", false),
         backend = root.optString("backend", ""),
+        poolMode = if (root.has("pool_mode") && !root.isNull("pool_mode")) {
+            root.optString("pool_mode").trim().ifEmpty { null }
+        } else {
+            null
+        },
+        activeKernelPath = if (root.has("active_kernel_path") && !root.isNull("active_kernel_path")) {
+            root.optString("active_kernel_path").trim().ifEmpty { null }
+        } else {
+            null
+        },
+        isa = isa,
         workers = root.optInt("workers", 0),
         position = root.optInt("position", 0),
         contextLen = root.optInt("context_len", 0),

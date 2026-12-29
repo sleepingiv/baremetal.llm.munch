@@ -14,7 +14,19 @@ data class BackendCapabilities(
     val backends: List<String> = DEFAULT_BACKENDS,
     val acceleratorDeviceClass: String? = null,
     val legacyLibrary: Boolean = false,
+    val asimd: Boolean? = null,
+    val dotprod: Boolean? = null,
+    val fp16: Boolean? = null,
+    val fphp: Boolean? = null,
+    val hwcapSource: String? = null,
+    val poolMode: String? = null,
 )
+
+private fun JSONObject.optBoolOrNull(key: String): Boolean? =
+    if (has(key) && !isNull(key)) optBoolean(key) else null
+
+private fun JSONObject.optTextOrNull(key: String): String? =
+    if (has(key) && !isNull(key)) optString(key).trim().ifEmpty { null } else null
 
 /** Parses the JSON object returned by `NativeBridge.nativeBackendCapabilities`. */
 fun parseBackendCapabilities(json: String): BackendCapabilities {
@@ -27,12 +39,18 @@ fun parseBackendCapabilities(json: String): BackendCapabilities {
         if (name.isNotEmpty()) names += name
     }
     if (names.isEmpty()) return BackendCapabilities()
-    val deviceClass = if (root.has("accelerator_device_class") && !root.isNull("accelerator_device_class")) {
-        root.optString("accelerator_device_class").trim().ifEmpty { null }
-    } else {
-        null
-    }
-    return BackendCapabilities(backends = names.toList(), acceleratorDeviceClass = deviceClass)
+    val deviceClass = root.optTextOrNull("accelerator_device_class")
+    val dotprod = root.optBoolOrNull("dotprod") ?: root.optBoolOrNull("neon_dotprod")
+    return BackendCapabilities(
+        backends = names.toList(),
+        acceleratorDeviceClass = deviceClass,
+        asimd = root.optBoolOrNull("asimd"),
+        dotprod = dotprod,
+        fp16 = root.optBoolOrNull("fp16"),
+        fphp = root.optBoolOrNull("fphp"),
+        hwcapSource = root.optTextOrNull("hwcap_source"),
+        poolMode = root.optTextOrNull("pool_mode"),
+    )
 }
 
 /**

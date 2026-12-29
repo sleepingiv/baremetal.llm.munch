@@ -1,5 +1,6 @@
 package org.baremetal.llm.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -138,6 +139,48 @@ fun SystemScreen(vm: AppViewModel, state: AppUiState, settings: AppSettings, mod
                 detail = "$cpuHint · Affinity ${affinity.label} (0x${affinity.coreMask.toString(16).uppercase(Locale.US)})",
             )
             Spacer(Modifier.height(6.dp))
+            val runtimeIsa = snapshot?.isa
+            val caps = state.backendCapabilities
+            val asimdOn = runtimeIsa?.asimd ?: caps.asimd ?: (soc?.abiList?.contains("arm64-v8a") == true && state.engineStatus.nativeAvailable)
+            val dotprodOn = runtimeIsa?.dotprod ?: caps.dotprod ?: soc?.hasNeonDotProdHint ?: false
+            val fp16On = runtimeIsa?.fp16 ?: caps.fp16 ?: soc?.hasFp16Hint ?: false
+            val fphpOn = runtimeIsa?.fphp ?: caps.fphp
+            val isaSource = runtimeIsa?.hwcapSource ?: caps.hwcapSource ?: "cpuinfo hint"
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .testTag("isa_badges_row"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusBadge(
+                    text = if (asimdOn) "ASIMD ✓" else "ASIMD —",
+                    color = if (asimdOn) palette.primary else palette.metadata,
+                )
+                StatusBadge(
+                    text = if (dotprodOn) "DOTPROD ✓" else "DOTPROD —",
+                    color = if (dotprodOn) palette.primary else palette.amber,
+                )
+                StatusBadge(
+                    text = if (fp16On) "FP16 ✓" else "FP16 —",
+                    color = if (fp16On) palette.gpu else palette.metadata,
+                )
+                if (fphpOn != null) {
+                    StatusBadge(
+                        text = if (fphpOn) "FPHP ✓" else "FPHP —",
+                        color = if (fphpOn) palette.gpu else palette.metadata,
+                    )
+                }
+            }
+            Text(
+                "ISA probe source: $isaSource" +
+                    if (!state.engineStatus.nativeAvailable) " (inspect-only build)" else "",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.metadata,
+                modifier = Modifier.padding(top = 3.dp),
+            )
+            Spacer(Modifier.height(6.dp))
             val vk = soc?.vulkan
             ComputeUnitRow(
                 unitLabel = "GPU",
@@ -229,8 +272,36 @@ fun SystemScreen(vm: AppViewModel, state: AppUiState, settings: AppSettings, mod
         // ----------------------------------------------------------- Provenance
         SectionCard("Execution provenance (what really ran)") {
             val provenance = snapshot?.provenance ?: ExecutionProvenance()
+            val kernelPath = provenance.activeKernelPath ?: snapshot?.activeKernelPath
+            val poolMode = provenance.poolMode ?: snapshot?.poolMode ?: state.backendCapabilities.poolMode
+            val kernelColor = when {
+                kernelPath == null -> palette.metadata
+                kernelPath.contains("SDOT", ignoreCase = true) ||
+                    kernelPath.contains("ASIMD", ignoreCase = true) -> palette.primary
+                kernelPath.contains("scalar", ignoreCase = true) -> palette.amber
+                else -> MaterialTheme.colorScheme.onSurface
+            }
             MetricRow("Requested backend", provenance.requestedBackendText())
             MetricRow("Effective backend", provenance.effectiveBackendText())
+            MetricRow(
+                "Active kernel path",
+                kernelPath ?: "N/A",
+                valueColor = kernelColor,
+                hint = if (kernelPath != null && kernelPath.contains("scalar", ignoreCase = true)) {
+                    "fallback scalar loop active (no DotProd/ASIMD dispatch)"
+                } else {
+                    "dominant projection kernel compiled & dispatched at runtime"
+                },
+            )
+            MetricRow(
+                "Worker pool mode",
+                if (poolMode != null) "$poolMode · 0x${affinity.coreMask.toString(16).uppercase(Locale.US)}" else "N/A",
+                hint = "calling thread executes chunk 0; bounded yield spin before sleep",
+            )
+            MetricRow(
+                "ISA probe source",
+                provenance.hwcapSource ?: snapshot?.isa?.hwcapSource ?: state.backendCapabilities.hwcapSource ?: "N/A",
+            )
             MetricRow(
                 "Device class",
                 provenance.deviceClassText(),
