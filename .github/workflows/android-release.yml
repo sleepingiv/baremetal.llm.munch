@@ -1,0 +1,185 @@
+name: Android APK Build & Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (defaults to v<VERSION>)"
+        required: false
+        type: string
+      publish_release:
+        description: "Publish APK to GitHub Releases"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-release:
+    name: Build, Test & Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK, NDK & CMake
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-36
+            build-tools;36.0.0
+            cmake;3.22.1
+            ndk;27.2.12479018
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
+
+      - name: Ensure fallback debug keystore exists
+        # app/build.gradle.kts references ${rootDir}/debug.keystore for debugConfig.
+        # Because *.keystore is gitignored, generate a matching keystore on clean CI runners.
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Resolve version and release metadata
+        id: meta
+        shell: bash
+        run: |
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="v${VERSION}"
+          fi
+
+          if [[ "$TAG" =~ -(alpha|beta|rc)\. ]]; then
+            PRERELEASE="true"
+          else
+            PRERELEASE="false"
+          fi
+
+          SHOULD_RELEASE="false"
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            SHOULD_RELEASE="true"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.publish_release }}" = "true" ]; then
+            SHOULD_RELEASE="true"
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Build release APK (with NDK C++ NEON/Vulkan engine)
+        run: ./gradlew :app:assembleRelease -Pmunch.native=true --no-daemon --stacktrace
+
+      - name: Optional custom release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          APK_IN="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_IN" ]; then
+            echo "Expected release APK not found at $APK_IN"
+            exit 1
+          fi
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
+            echo "Re-signing release APK with repository signing secrets..."
+            echo "$KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP}/release.keystore"
+            APKSIGNER="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/36.0.0/apksigner"
+            KEY_PASS="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            "$APKSIGNER" sign \
+              --ks "${RUNNER_TEMP}/release.keystore" \
+              --ks-pass "pass:${KEYSTORE_PASSWORD}" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass "pass:${KEY_PASS}" \
+              --out "${RUNNER_TEMP}/app-release-signed.apk" \
+              "$APK_IN"
+            mv "${RUNNER_TEMP}/app-release-signed.apk" "$APK_IN"
+            "$APKSIGNER" verify --verbose "$APK_IN"
+            rm -f "${RUNNER_TEMP}/release.keystore"
+            echo "SIGNED_MODE=custom-release-key" >> "$GITHUB_ENV"
+          else
+            echo "No custom signing secrets configured; keeping default debug-signed release APK."
+            echo "SIGNED_MODE=debug-keystore" >> "$GITHUB_ENV"
+          fi
+
+      - name: Package APK artifact and SHA-256 checksum
+        shell: bash
+        run: |
+          mkdir -p dist
+          VERSION="${{ steps.meta.outputs.version }}"
+          APK_NAME="baremetal-llm-munch-${VERSION}.apk"
+          cp "app/build/outputs/apk/release/app-release.apk" "dist/${APK_NAME}"
+          (
+            cd dist
+            sha256sum "${APK_NAME}" > "${APK_NAME}.sha256"
+          )
+          ls -lh dist/
+          cat "dist/${APK_NAME}.sha256"
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: baremetal-llm-munch-${{ steps.meta.outputs.version }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.should_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "baremetal.llm ${{ steps.meta.outputs.tag }} (POCO F4 / munch)"
+          prerelease: ${{ steps.meta.outputs.prerelease }}
+          generate_release_notes: true
+          body: |
+            Automated Android release build for **POCO F4 (`munch`, Snapdragon 870 / SM8250-AC)**.
+
+            - **Signing:** `${{ env.SIGNED_MODE }}`
+            - **Native engine:** `libmunch_engine.so` compiled with NDK r27 + CMake 3.22.1 (`arm64-v8a` `-march=armv8.2-a+dotprod+fp16`)
+            - **Permissions:** Zero `INTERNET` or storage permissions (SAF import/export)
+            - **Integrity:** Verify download with the attached `.sha256` file
+          files: |
+            dist/*

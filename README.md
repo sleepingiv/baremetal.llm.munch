@@ -25,5 +25,10 @@ To compile `libmunch_engine.so` (`arm64-v8a`, `-march=armv8.2-a+dotprod+fp16`) i
    (Gradle also enables `externalNativeBuild` automatically when NDK and CMake are installed locally.)
 3. To run full GGUF inference with an existing Rust backend, place `libbmllm_android.so` into `app/src/main/jniLibs/arm64-v8a/`; `NativeBridge` loads `bmllm_android` first, then `munch_engine`.
 
+## GitHub Actions APK Release
+The workflow at `.github/workflows/android-release.yml` automatically runs unit tests, installs NDK `r27` + CMake `3.22.1`, builds `assembleRelease` with `libmunch_engine.so`, generates a `.sha256` checksum, and uploads the APK as a workflow artifact.
+- **Publish a release:** Push a tag matching `v*` (e.g., `v0.1.0-alpha.2`) or trigger **Android APK Build & Release** manually via **Actions → Run workflow**.
+- **Optional release signing:** By default, the workflow builds with a fallback `debug.keystore` so APKs install immediately. To re-sign releases with your own keystore, add repository secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and optionally `KEY_PASSWORD`.
+
 ## License
 Apache-2.0 (see `LICENSE`, `NOTICE`, and `app/src/main/assets/THIRD_PARTY_NOTICES.txt`).
