@@ -13,12 +13,18 @@
 #include "ggml_dequant.hpp"
 #include "gguf_loader.hpp"
 #include "neon_kernels.hpp"
+#include "qwen35_ops.hpp"
 #include "tokenizer.hpp"
 
 namespace munch {
 
 struct LayerWeights {
+    bool is_linear = false;
+    bool has_q_gate = false;
+    int32_t cache_slot = 0; // Index into KV cache (full-attn) or SSM state (linear)
+
     const GgufTensor* attn_norm = nullptr;
+    // Full-attention tensors
     const GgufTensor* attn_q = nullptr;
     const GgufTensor* attn_k = nullptr;
     const GgufTensor* attn_v = nullptr;
@@ -29,6 +35,18 @@ struct LayerWeights {
     const GgufTensor* attn_k_norm = nullptr;
     const GgufTensor* attn_output = nullptr;
 
+    // Gated DeltaNet (linear-attention) tensors (qwen35 / qwen3next)
+    const GgufTensor* attn_qkv = nullptr;
+    const GgufTensor* attn_gate = nullptr;
+    const GgufTensor* ssm_conv1d = nullptr;
+    const GgufTensor* ssm_a = nullptr;
+    const GgufTensor* ssm_dt_bias = nullptr;
+    const GgufTensor* ssm_alpha = nullptr;
+    const GgufTensor* ssm_beta = nullptr;
+    const GgufTensor* ssm_norm = nullptr;
+    const GgufTensor* ssm_out = nullptr;
+
+    // Shared FFN tensors (ffn_norm falls back to post_attention_norm)
     const GgufTensor* ffn_norm = nullptr;
     const GgufTensor* ffn_gate = nullptr;
     const GgufTensor* ffn_up = nullptr;
@@ -40,9 +58,43 @@ struct TransformerWeights {
     const GgufTensor* output_norm = nullptr;
     const GgufTensor* output = nullptr; // Falls back to token_embd when tied
     std::vector<LayerWeights> layers;
+    qwen35::LinearConfig linear_cfg;
+    int32_t n_kv_layers = 0;
+    int32_t n_linear_layers = 0;
 
     bool bind(const GgufFile& file, std::string* err) {
         const auto& info = file.info();
+
+        constexpr uint64_t kLargeModelThresholdBytes = 4ULL * 1024ULL * 1024ULL * 1024ULL; // 4 GiB
+        constexpr uint64_t kMinLargeModelRamBytes = 8ULL * 1024ULL * 1024ULL * 1024ULL;    // 8 GiB
+        if (info.file_bytes >= kLargeModelThresholdBytes) {
+            const uint64_t total_ram = qwen35::detect_total_ram_bytes();
+            if (total_ram > 0 && total_ram <= kMinLargeModelRamBytes) {
+                if (err) {
+                    *err = "Model too large for this device's RAM (" +
+                           qwen35::format_gb(info.file_bytes) + " GB model requires >8.0 GB RAM; detected " +
+                           qwen35::format_gb(total_ram) + " GB). Use a smaller Q4_K_M model (0.8B-4B) "
+                           "or run on a >8 GB RAM device.";
+                }
+                return false;
+            }
+        }
+
+        const auto is_unsupported_non_qwen35_hybrid = [](const std::string& a) -> bool {
+            return a == "qwen35moe" || a.find("mamba") != std::string::npos ||
+                   a == "jamba" || a == "bamba" || a == "nemotron_h" ||
+                   a == "falcon_h1" || a == "lfm2" || a == "granitehybrid" ||
+                   a.find("rwkv") != std::string::npos;
+        };
+
+        if (is_unsupported_non_qwen35_hybrid(info.architecture)) {
+            if (err) {
+                *err = "Unsupported model architecture '" + info.architecture +
+                       "'. Supported architectures: llama, qwen2, qwen3, qwen35, mistral, gemma, phi, and smollm.";
+            }
+            return false;
+        }
+
         if (info.dim <= 0 || info.hidden_dim <= 0 || info.n_layers <= 0 ||
             info.n_heads <= 0 || info.n_kv_heads <= 0 || info.head_dim <= 0 ||
             info.vocab_size <= 0) {
@@ -51,6 +103,16 @@ struct TransformerWeights {
         }
         if (info.n_heads % info.n_kv_heads != 0) {
             if (err) *err = "Invalid GQA ratio (n_heads must be divisible by n_kv_heads)";
+            return false;
+        }
+
+        if (file.find_tensor("blk.0.ffn_gate_exps.weight") != nullptr ||
+            file.find_tensor("blk.0.ffn_gate_inp.weight") != nullptr) {
+            if (err) {
+                *err = "Unsupported model architecture '" + info.architecture +
+                       "': Mixture-of-Experts (MoE) layers are not yet supported by the built-in executor. "
+                       "Supported dense/hybrid architectures: llama, qwen2, qwen3, qwen35, mistral, gemma, phi, and smollm.";
+            }
             return false;
         }
 
@@ -81,35 +143,148 @@ struct TransformerWeights {
         if (!check_tensor(output_norm, "output_norm.weight", false)) return false;
         if (!check_tensor(output, "output.weight", true)) return false;
 
-        layers.resize(static_cast<size_t>(info.n_layers));
+        const int64_t q_dim = static_cast<int64_t>(info.n_heads) * static_cast<int64_t>(info.head_dim);
+        const int64_t kv_dim = static_cast<int64_t>(info.n_kv_heads) * static_cast<int64_t>(info.head_dim);
+
+        layers.assign(static_cast<size_t>(info.n_layers), LayerWeights{});
+        linear_cfg = qwen35::LinearConfig{};
+        n_kv_layers = 0;
+        n_linear_layers = 0;
+
         for (int32_t l = 0; l < info.n_layers; ++l) {
             const std::string p = "blk." + std::to_string(l) + ".";
             LayerWeights& lw = layers[static_cast<size_t>(l)];
-            lw.attn_norm   = file.find_tensor(p + "attn_norm.weight");
-            lw.attn_q      = file.find_tensor(p + "attn_q.weight");
-            lw.attn_k      = file.find_tensor(p + "attn_k.weight");
-            lw.attn_v      = file.find_tensor(p + "attn_v.weight");
-            lw.attn_q_bias = file.find_tensor(p + "attn_q.bias");
-            lw.attn_k_bias = file.find_tensor(p + "attn_k.bias");
-            lw.attn_v_bias = file.find_tensor(p + "attn_v.bias");
-            lw.attn_q_norm = file.find_tensor(p + "attn_q_norm.weight");
-            lw.attn_k_norm = file.find_tensor(p + "attn_k_norm.weight");
-            lw.attn_output = file.find_tensor(p + "attn_output.weight");
-            lw.ffn_norm    = file.find_tensor(p + "ffn_norm.weight");
-            lw.ffn_gate    = file.find_tensor(p + "ffn_gate.weight");
-            lw.ffn_up      = file.find_tensor(p + "ffn_up.weight");
-            lw.ffn_down    = file.find_tensor(p + "ffn_down.weight");
+            lw.attn_norm = file.find_tensor(p + "attn_norm.weight");
+            lw.ffn_norm  = file.find_tensor(p + "ffn_norm.weight");
+            if (!lw.ffn_norm) lw.ffn_norm = file.find_tensor(p + "post_attention_norm.weight");
+            lw.ffn_gate  = file.find_tensor(p + "ffn_gate.weight");
+            lw.ffn_up    = file.find_tensor(p + "ffn_up.weight");
+            lw.ffn_down  = file.find_tensor(p + "ffn_down.weight");
 
             if (!check_tensor(lw.attn_norm, p + "attn_norm.weight", false) ||
-                !check_tensor(lw.attn_q, p + "attn_q.weight", true) ||
-                !check_tensor(lw.attn_k, p + "attn_k.weight", true) ||
-                !check_tensor(lw.attn_v, p + "attn_v.weight", true) ||
-                !check_tensor(lw.attn_output, p + "attn_output.weight", true) ||
                 !check_tensor(lw.ffn_norm, p + "ffn_norm.weight", false) ||
                 !check_tensor(lw.ffn_gate, p + "ffn_gate.weight", true) ||
                 !check_tensor(lw.ffn_up, p + "ffn_up.weight", true) ||
                 !check_tensor(lw.ffn_down, p + "ffn_down.weight", true)) {
                 return false;
+            }
+
+            const GgufTensor* conv_t = file.find_tensor(p + "ssm_conv1d.weight");
+            const GgufTensor* qkv_t  = file.find_tensor(p + "attn_qkv.weight");
+            if (conv_t != nullptr && qkv_t != nullptr) {
+                lw.is_linear   = true;
+                lw.cache_slot  = n_linear_layers++;
+                lw.attn_qkv    = qkv_t;
+                lw.attn_gate   = file.find_tensor(p + "attn_gate.weight");
+                lw.ssm_conv1d  = conv_t;
+                lw.ssm_a       = file.find_tensor(p + "ssm_a");
+                lw.ssm_dt_bias = file.find_tensor(p + "ssm_dt.bias");
+                if (!lw.ssm_dt_bias) lw.ssm_dt_bias = file.find_tensor(p + "ssm_dt");
+                lw.ssm_alpha   = file.find_tensor(p + "ssm_alpha.weight");
+                lw.ssm_beta    = file.find_tensor(p + "ssm_beta.weight");
+                lw.ssm_norm    = file.find_tensor(p + "ssm_norm.weight");
+                lw.ssm_out     = file.find_tensor(p + "ssm_out.weight");
+
+                if (!check_tensor(lw.attn_qkv, p + "attn_qkv.weight", true) ||
+                    !check_tensor(lw.attn_gate, p + "attn_gate.weight", true) ||
+                    !check_tensor(lw.ssm_conv1d, p + "ssm_conv1d.weight", true) ||
+                    !check_tensor(lw.ssm_a, p + "ssm_a", false) ||
+                    !check_tensor(lw.ssm_dt_bias, p + "ssm_dt.bias", false) ||
+                    !check_tensor(lw.ssm_alpha, p + "ssm_alpha.weight", true) ||
+                    !check_tensor(lw.ssm_beta, p + "ssm_beta.weight", true) ||
+                    !check_tensor(lw.ssm_norm, p + "ssm_norm.weight", false) ||
+                    !check_tensor(lw.ssm_out, p + "ssm_out.weight", true)) {
+                    return false;
+                }
+
+                if (!linear_cfg.active) {
+                    const int32_t ck = (info.ssm_conv_kernel > 0)
+                                       ? info.ssm_conv_kernel
+                                       : static_cast<int32_t>(lw.ssm_conv1d->ne(0));
+                    const int32_t nv = (info.ssm_time_step_rank > 0)
+                                       ? info.ssm_time_step_rank
+                                       : static_cast<int32_t>(lw.ssm_a->ne(0));
+                    const int32_t nk = (info.ssm_group_count > 0) ? info.ssm_group_count : nv;
+                    const int32_t dkh = (info.ssm_state_size > 0)
+                                        ? info.ssm_state_size
+                                        : static_cast<int32_t>(lw.ssm_norm->ne(0));
+                    const int32_t inner = (info.ssm_inner_size > 0)
+                                          ? info.ssm_inner_size
+                                          : static_cast<int32_t>(lw.attn_gate->ne(1));
+                    if (nv <= 0 || nk <= 0 || nv % nk != 0 || dkh <= 0 || inner <= 0 ||
+                        inner % nv != 0 || ck < 1) {
+                        if (err) *err = "Invalid Qwen3.5 Gated DeltaNet metadata/shapes in " + p;
+                        return false;
+                    }
+                    linear_cfg.active = true;
+                    linear_cfg.conv_kernel = ck;
+                    linear_cfg.n_k_heads = nk;
+                    linear_cfg.n_v_heads = nv;
+                    linear_cfg.head_k_dim = dkh;
+                    linear_cfg.head_v_dim = inner / nv;
+                    linear_cfg.key_dim = nk * dkh;
+                    linear_cfg.inner_size = inner;
+                    linear_cfg.conv_dim = 2 * linear_cfg.key_dim + inner;
+                }
+
+                if (lw.attn_qkv->ne(0) != info.dim ||
+                    lw.attn_qkv->ne(1) != linear_cfg.conv_dim ||
+                    lw.ssm_conv1d->ne(0) != linear_cfg.conv_kernel ||
+                    lw.ssm_conv1d->ne(1) != linear_cfg.conv_dim ||
+                    lw.attn_gate->ne(0) != info.dim ||
+                    lw.attn_gate->ne(1) != linear_cfg.inner_size ||
+                    lw.ssm_alpha->ne(0) != info.dim ||
+                    lw.ssm_alpha->ne(1) != linear_cfg.n_v_heads ||
+                    lw.ssm_beta->ne(0) != info.dim ||
+                    lw.ssm_beta->ne(1) != linear_cfg.n_v_heads ||
+                    lw.ssm_a->ne(0) != linear_cfg.n_v_heads ||
+                    lw.ssm_dt_bias->ne(0) != linear_cfg.n_v_heads ||
+                    lw.ssm_norm->ne(0) != linear_cfg.head_v_dim ||
+                    lw.ssm_out->ne(0) != linear_cfg.inner_size ||
+                    lw.ssm_out->ne(1) != info.dim) {
+                    if (err) {
+                        *err = "Unexpected Qwen3.5 tensor shape in " + p +
+                               " (conv_dim=" + std::to_string(linear_cfg.conv_dim) +
+                               ", qkv_rows=" + std::to_string(lw.attn_qkv->ne(1)) +
+                               ", conv_k=" + std::to_string(lw.ssm_conv1d->ne(0)) + ")";
+                    }
+                    return false;
+                }
+            } else {
+                lw.is_linear   = false;
+                lw.cache_slot  = n_kv_layers++;
+                lw.attn_q      = file.find_tensor(p + "attn_q.weight");
+                lw.attn_k      = file.find_tensor(p + "attn_k.weight");
+                lw.attn_v      = file.find_tensor(p + "attn_v.weight");
+                lw.attn_q_bias = file.find_tensor(p + "attn_q.bias");
+                lw.attn_k_bias = file.find_tensor(p + "attn_k.bias");
+                lw.attn_v_bias = file.find_tensor(p + "attn_v.bias");
+                lw.attn_q_norm = file.find_tensor(p + "attn_q_norm.weight");
+                lw.attn_k_norm = file.find_tensor(p + "attn_k_norm.weight");
+                lw.attn_output = file.find_tensor(p + "attn_output.weight");
+
+                if (!check_tensor(lw.attn_q, p + "attn_q.weight", true) ||
+                    !check_tensor(lw.attn_k, p + "attn_k.weight", true) ||
+                    !check_tensor(lw.attn_v, p + "attn_v.weight", true) ||
+                    !check_tensor(lw.attn_output, p + "attn_output.weight", true)) {
+                    return false;
+                }
+
+                if (lw.attn_q->ne(1) == 2 * q_dim) {
+                    lw.has_q_gate = true;
+                } else if (lw.attn_q->ne(1) != q_dim) {
+                    if (err) {
+                        *err = "Unsupported attn_q shape in " + p +
+                               " (rows=" + std::to_string(lw.attn_q->ne(1)) +
+                               ", expected " + std::to_string(q_dim) +
+                               " or " + std::to_string(2 * q_dim) + ")";
+                    }
+                    return false;
+                }
+                if (lw.attn_k->ne(1) != kv_dim || lw.attn_v->ne(1) != kv_dim) {
+                    if (err) *err = "Unsupported attn_k/attn_v shape in " + p;
+                    return false;
+                }
             }
         }
         return true;
@@ -132,6 +307,10 @@ struct LoadedModel {
     std::vector<std::vector<float>> q_bias_f32;
     std::vector<std::vector<float>> k_bias_f32;
     std::vector<std::vector<float>> v_bias_f32;
+    std::vector<std::vector<float>> ssm_conv_w_f32;
+    std::vector<std::vector<float>> ssm_a_f32;
+    std::vector<std::vector<float>> ssm_dt_bias_f32;
+    std::vector<std::vector<float>> ssm_norm_f32;
     std::vector<float> inv_freq;
 
     bool load(const std::string& path, const std::string& backend, std::string* err) {
@@ -157,6 +336,15 @@ struct LoadedModel {
             dst.resize(n);
             kernels::dequantize_row(t->type, t->data, dst.data(), n);
         };
+        auto mat_to_f32 = [](const GgufTensor* t, std::vector<float>& dst) {
+            if (!t) return;
+            const size_t cols = static_cast<size_t>(t->ne(0));
+            const size_t rows = static_cast<size_t>(t->ne(1));
+            dst.resize(cols * rows);
+            for (size_t r = 0; r < rows; ++r) {
+                kernels::dequantize_row(t->type, t->row_ptr(r), dst.data() + r * cols, cols);
+            }
+        };
 
         to_f32(weights.output_norm, output_norm_f32);
         const size_t nl = static_cast<size_t>(file.info().n_layers);
@@ -167,15 +355,26 @@ struct LoadedModel {
         q_bias_f32.resize(nl);
         k_bias_f32.resize(nl);
         v_bias_f32.resize(nl);
+        ssm_conv_w_f32.resize(nl);
+        ssm_a_f32.resize(nl);
+        ssm_dt_bias_f32.resize(nl);
+        ssm_norm_f32.resize(nl);
         for (size_t l = 0; l < nl; ++l) {
             const auto& lw = weights.layers[l];
             to_f32(lw.attn_norm, attn_norm_f32[l]);
             to_f32(lw.ffn_norm, ffn_norm_f32[l]);
-            to_f32(lw.attn_q_norm, q_norm_f32[l]);
-            to_f32(lw.attn_k_norm, k_norm_f32[l]);
-            to_f32(lw.attn_q_bias, q_bias_f32[l]);
-            to_f32(lw.attn_k_bias, k_bias_f32[l]);
-            to_f32(lw.attn_v_bias, v_bias_f32[l]);
+            if (lw.is_linear) {
+                mat_to_f32(lw.ssm_conv1d, ssm_conv_w_f32[l]);
+                to_f32(lw.ssm_a, ssm_a_f32[l]);
+                to_f32(lw.ssm_dt_bias, ssm_dt_bias_f32[l]);
+                to_f32(lw.ssm_norm, ssm_norm_f32[l]);
+            } else {
+                to_f32(lw.attn_q_norm, q_norm_f32[l]);
+                to_f32(lw.attn_k_norm, k_norm_f32[l]);
+                to_f32(lw.attn_q_bias, q_bias_f32[l]);
+                to_f32(lw.attn_k_bias, k_bias_f32[l]);
+                to_f32(lw.attn_v_bias, v_bias_f32[l]);
+            }
         }
 
         const int32_t rdim = std::max(2, file.info().rope_dim);
@@ -223,18 +422,33 @@ public:
         const size_t hdim = static_cast<size_t>(info.hidden_dim);
         const size_t q_dim = static_cast<size_t>(info.n_heads) * static_cast<size_t>(info.head_dim);
         const size_t kv_dim = static_cast<size_t>(info.n_kv_heads) * static_cast<size_t>(info.head_dim);
-        const size_t nl = static_cast<size_t>(info.n_layers);
+        const size_t n_kv_layers = static_cast<size_t>(model_->weights.n_kv_layers);
+        const size_t n_lin_layers = static_cast<size_t>(model_->weights.n_linear_layers);
+        const auto& lin_cfg = model_->weights.linear_cfg;
         const size_t vocab = static_cast<size_t>(info.vocab_size);
 
-        // FP16 KV cache halves RAM bandwidth & footprint on mobile SoCs.
-        const size_t kv_elems = nl * static_cast<size_t>(context_len_) * kv_dim;
+        // FP16 KV cache allocated only for full-attention layers (saves 75% on Qwen3.5).
+        const size_t kv_elems = n_kv_layers * static_cast<size_t>(context_len_) * kv_dim;
         k_cache_.assign(kv_elems, 0);
         v_cache_.assign(kv_elems, 0);
+
+        // Recurrent + causal conv1d state for Gated DeltaNet layers.
+        const size_t conv_state_elems = n_lin_layers * lin_cfg.conv_state_elems();
+        const size_t rec_state_elems = n_lin_layers * lin_cfg.recurrent_state_elems();
+        conv_states_.assign(conv_state_elems, 0.0f);
+        recurrent_states_.assign(rec_state_elems, 0.0f);
+
+        bool any_q_gate = false;
+        for (const auto& lw : model_->weights.layers) {
+            if (lw.has_q_gate) { any_q_gate = true; break; }
+        }
 
         x_.assign(dim, 0.0f);
         xb_.assign(dim, 0.0f);
         xb2_.assign(dim, 0.0f);
         q_.assign(q_dim, 0.0f);
+        q_gate_.assign(any_q_gate ? (2 * q_dim) : 0, 0.0f);
+        attn_out_gate_.assign(any_q_gate ? q_dim : 0, 0.0f);
         k_.assign(kv_dim, 0.0f);
         v_.assign(kv_dim, 0.0f);
         worker_att_.assign(static_cast<size_t>(workers_) * static_cast<size_t>(context_len_), 0.0f);
@@ -243,14 +457,32 @@ public:
         hb2_.assign(hdim, 0.0f);
         logits_.assign(vocab, 0.0f);
 
-        const size_t max_cols = std::max({dim, q_dim, hdim});
+        if (lin_cfg.active) {
+            ssm_qkv_.assign(static_cast<size_t>(lin_cfg.conv_dim), 0.0f);
+            ssm_z_.assign(static_cast<size_t>(lin_cfg.inner_size), 0.0f);
+            ssm_alpha_.assign(static_cast<size_t>(lin_cfg.n_v_heads), 0.0f);
+            ssm_beta_.assign(static_cast<size_t>(lin_cfg.n_v_heads), 0.0f);
+            ssm_out_.assign(static_cast<size_t>(lin_cfg.inner_size), 0.0f);
+        } else {
+            ssm_qkv_.clear();
+            ssm_z_.clear();
+            ssm_alpha_.clear();
+            ssm_beta_.clear();
+            ssm_out_.clear();
+        }
+
+        const size_t max_cols = std::max({dim, q_dim, hdim,
+                                          static_cast<size_t>(lin_cfg.inner_size)});
         x_q8_.resize((max_cols + 31) / 32);
         x_q8k_.resize((max_cols + 255) / 256);
 
         kv_cache_bytes_ = static_cast<uint64_t>(kv_elems * 2 * sizeof(uint16_t));
         scratch_bytes_ = static_cast<uint64_t>(
-            (x_.size() + xb_.size() + xb2_.size() + q_.size() + k_.size() + v_.size() +
-             worker_att_.size() + att_out_.size() + hb_.size() + hb2_.size() + logits_.size()) * sizeof(float) +
+            (x_.size() + xb_.size() + xb2_.size() + q_.size() + q_gate_.size() +
+             attn_out_gate_.size() + k_.size() + v_.size() + worker_att_.size() +
+             att_out_.size() + hb_.size() + hb2_.size() + logits_.size() +
+             conv_states_.size() + recurrent_states_.size() + ssm_qkv_.size() +
+             ssm_z_.size() + ssm_alpha_.size() + ssm_beta_.size() + ssm_out_.size()) * sizeof(float) +
             x_q8_.size() * sizeof(kernels::BlockQ8_0) +
             x_q8k_.size() * sizeof(kernels::BlockQ8_K));
 
@@ -265,6 +497,12 @@ public:
         position_ = 0;
         turns_seen_ = 0;
         last_token_was_eos_ = false;
+        if (!conv_states_.empty()) {
+            std::fill(conv_states_.begin(), conv_states_.end(), 0.0f);
+        }
+        if (!recurrent_states_.empty()) {
+            std::fill(recurrent_states_.begin(), recurrent_states_.end(), 0.0f);
+        }
         cancel_requested_.store(false, std::memory_order_release);
     }
 
@@ -357,133 +595,243 @@ public:
             kernels::rms_norm(xb_.data(), x_.data(), model_->attn_norm_f32[ls].data(),
                               static_cast<size_t>(dim), eps);
 
-            // Quantize activation once for all three Q/K/V projections.
-            if (use_dp) {
-                const bool need_q8 = kernels::type_uses_q8(lw.attn_q->type) ||
-                                     kernels::type_uses_q8(lw.attn_k->type) ||
-                                     kernels::type_uses_q8(lw.attn_v->type);
-                const bool need_q8k = kernels::type_uses_q8_k(lw.attn_q->type) ||
-                                      kernels::type_uses_q8_k(lw.attn_k->type) ||
-                                      kernels::type_uses_q8_k(lw.attn_v->type);
-                if (need_q8) kernels::quantize_row_q8_0(xb_.data(), x_q8_.data(), static_cast<size_t>(dim));
-                if (need_q8k) kernels::quantize_row_q8_K(xb_.data(), x_q8k_.data(), static_cast<size_t>(dim));
-            }
+            if (lw.is_linear) {
+                const auto& lc = model_->weights.linear_cfg;
+                const int32_t conv_dim = lc.conv_dim;
+                const int32_t inner = lc.inner_size;
+                const int32_t nv = lc.n_v_heads;
+                const int32_t nk = lc.n_k_heads;
+                const int32_t key_dim = lc.key_dim;
 
-            // Fused Q + K + V projection (1 barrier instead of 3!)
-            const int32_t total_qkv = q_dim + kv_dim + kv_dim;
-            pool.parallel_for(total_qkv, [&](int s, int e, int) {
-                if (s < q_dim) {
-                    const int qe = std::min(e, q_dim);
-                    kernels::dot_row_range(lw.attn_q->type, lw.attn_q->data, lw.attn_q->row_bytes(),
-                                           q_.data(), s, qe, xb_.data(), x_q8_.data(), x_q8k_.data(),
-                                           static_cast<size_t>(dim));
+                if (use_dp) {
+                    const bool need_q8 = kernels::type_uses_q8(lw.attn_qkv->type) ||
+                                         kernels::type_uses_q8(lw.attn_gate->type) ||
+                                         kernels::type_uses_q8(lw.ssm_alpha->type) ||
+                                         kernels::type_uses_q8(lw.ssm_beta->type);
+                    const bool need_q8k = kernels::type_uses_q8_k(lw.attn_qkv->type) ||
+                                          kernels::type_uses_q8_k(lw.attn_gate->type) ||
+                                          kernels::type_uses_q8_k(lw.ssm_alpha->type) ||
+                                          kernels::type_uses_q8_k(lw.ssm_beta->type);
+                    if (need_q8) kernels::quantize_row_q8_0(xb_.data(), x_q8_.data(), static_cast<size_t>(dim));
+                    if (need_q8k) kernels::quantize_row_q8_K(xb_.data(), x_q8k_.data(), static_cast<size_t>(dim));
                 }
-                const int k_lo = std::max(s, q_dim) - q_dim;
-                const int k_hi = std::min(e, q_dim + kv_dim) - q_dim;
-                if (k_lo < k_hi) {
-                    kernels::dot_row_range(lw.attn_k->type, lw.attn_k->data, lw.attn_k->row_bytes(),
-                                           k_.data(), k_lo, k_hi, xb_.data(), x_q8_.data(), x_q8k_.data(),
-                                           static_cast<size_t>(dim));
-                }
-                const int v_base = q_dim + kv_dim;
-                const int v_lo = std::max(s, v_base) - v_base;
-                const int v_hi = e - v_base;
-                if (v_lo < v_hi) {
-                    kernels::dot_row_range(lw.attn_v->type, lw.attn_v->data, lw.attn_v->row_bytes(),
-                                           v_.data(), v_lo, v_hi, xb_.data(), x_q8_.data(), x_q8k_.data(),
-                                           static_cast<size_t>(dim));
-                }
-            });
-            cpu_ops_.fetch_add(3, std::memory_order_relaxed);
 
-            // Optional biases (ASIMD vectorized)
-            if (!model_->q_bias_f32[ls].empty()) {
-                kernels::vec_add_inplace(q_.data(), model_->q_bias_f32[ls].data(), static_cast<size_t>(q_dim));
-            }
-            if (!model_->k_bias_f32[ls].empty()) {
-                kernels::vec_add_inplace(k_.data(), model_->k_bias_f32[ls].data(), static_cast<size_t>(kv_dim));
-            }
-            if (!model_->v_bias_f32[ls].empty()) {
-                kernels::vec_add_inplace(v_.data(), model_->v_bias_f32[ls].data(), static_cast<size_t>(kv_dim));
-            }
-
-            // Optional Q/K RMSNorm (Qwen3 / Gemma3)
-            if (!model_->q_norm_f32[ls].empty() &&
-                model_->q_norm_f32[ls].size() == static_cast<size_t>(head_dim)) {
-                for (int32_t h = 0; h < n_heads; ++h) {
-                    float* qh = q_.data() + h * head_dim;
-                    kernels::rms_norm(qh, qh, model_->q_norm_f32[ls].data(),
-                                      static_cast<size_t>(head_dim), eps);
-                }
-            }
-            if (!model_->k_norm_f32[ls].empty() &&
-                model_->k_norm_f32[ls].size() == static_cast<size_t>(head_dim)) {
-                for (int32_t h = 0; h < n_kv_heads; ++h) {
-                    float* kh = k_.data() + h * head_dim;
-                    kernels::rms_norm(kh, kh, model_->k_norm_f32[ls].data(),
-                                      static_cast<size_t>(head_dim), eps);
-                }
-            }
-
-            // RoPE on Q and K
-            apply_rope_heads(q_.data(), n_heads, head_dim, rope_half, pos, info.neox_rope);
-            apply_rope_heads(k_.data(), n_kv_heads, head_dim, rope_half, pos, info.neox_rope);
-
-            // Store K, V into FP16 KV cache (ASIMD FP16 vectorized)
-            const size_t layer_base = ls * static_cast<size_t>(context_len_) * static_cast<size_t>(kv_dim);
-            const size_t kv_off = layer_base + static_cast<size_t>(pos) * static_cast<size_t>(kv_dim);
-            kernels::store_fp16_row(k_cache_.data() + kv_off, k_.data(), static_cast<size_t>(kv_dim));
-            kernels::store_fp16_row(v_cache_.data() + kv_off, v_.data(), static_cast<size_t>(kv_dim));
-
-            // Multi-head attention (GQA-aware, preallocated scratch, ASIMD FP16)
-            const int32_t seq_len = pos + 1;
-            pool.parallel_for(n_heads, [&](int h_start, int h_end, int tid) {
-                const size_t safe_tid = (tid >= 0 && tid < workers_) ? static_cast<size_t>(tid) : 0;
-                float* local_att = worker_att_.data() + safe_tid * static_cast<size_t>(context_len_);
-                for (int32_t h = h_start; h < h_end; ++h) {
-                    const float* qh = q_.data() + h * head_dim;
-                    const int32_t kv_h = h / kv_mul;
-                    const size_t kv_h_off = static_cast<size_t>(kv_h) * static_cast<size_t>(head_dim);
-
-                    float max_s = -std::numeric_limits<float>::infinity();
-                    for (int32_t t = 0; t < seq_len; ++t) {
-                        const uint16_t* kh = k_cache_.data() + layer_base +
-                                             static_cast<size_t>(t) * static_cast<size_t>(kv_dim) + kv_h_off;
-                        const float s = kernels::dot_f32_f16_head(qh, kh, static_cast<size_t>(head_dim)) * attn_scale;
-                        local_att[t] = s;
-                        if (s > max_s) max_s = s;
+                // Fused attn_qkv + attn_gate + ssm_alpha + ssm_beta (1 barrier instead of 4!)
+                const int32_t z_base = conv_dim;
+                const int32_t a_base = z_base + inner;
+                const int32_t b_base = a_base + nv;
+                const int32_t total_lin = b_base + nv;
+                pool.parallel_for(total_lin, [&](int s, int e, int) {
+                    if (s < conv_dim) {
+                        kernels::dot_row_range(lw.attn_qkv->type, lw.attn_qkv->data, lw.attn_qkv->row_bytes(),
+                                               ssm_qkv_.data(), s, std::min(e, conv_dim),
+                                               xb_.data(), x_q8_.data(), x_q8k_.data(), static_cast<size_t>(dim));
                     }
-
-                    float sum_e = 0.0f;
-                    for (int32_t t = 0; t < seq_len; ++t) {
-                        const float e = std::exp(local_att[t] - max_s);
-                        local_att[t] = e;
-                        sum_e += e;
+                    const int z_lo = std::max(s, z_base) - z_base;
+                    const int z_hi = std::min(e, a_base) - z_base;
+                    if (z_lo < z_hi) {
+                        kernels::dot_row_range(lw.attn_gate->type, lw.attn_gate->data, lw.attn_gate->row_bytes(),
+                                               ssm_z_.data(), z_lo, z_hi,
+                                               xb_.data(), x_q8_.data(), x_q8k_.data(), static_cast<size_t>(dim));
                     }
-                    const float inv_sum = (sum_e > 0.0f) ? (1.0f / sum_e) : 0.0f;
+                    const int a_lo = std::max(s, a_base) - a_base;
+                    const int a_hi = std::min(e, b_base) - a_base;
+                    if (a_lo < a_hi) {
+                        kernels::dot_row_range(lw.ssm_alpha->type, lw.ssm_alpha->data, lw.ssm_alpha->row_bytes(),
+                                               ssm_alpha_.data(), a_lo, a_hi,
+                                               xb_.data(), x_q8_.data(), x_q8k_.data(), static_cast<size_t>(dim));
+                    }
+                    const int b_lo = std::max(s, b_base) - b_base;
+                    const int b_hi = e - b_base;
+                    if (b_lo < b_hi) {
+                        kernels::dot_row_range(lw.ssm_beta->type, lw.ssm_beta->data, lw.ssm_beta->row_bytes(),
+                                               ssm_beta_.data(), b_lo, b_hi,
+                                               xb_.data(), x_q8_.data(), x_q8k_.data(), static_cast<size_t>(dim));
+                    }
+                });
+                cpu_ops_.fetch_add(4, std::memory_order_relaxed);
 
-                    float* oh = att_out_.data() + h * head_dim;
-                    std::memset(oh, 0, static_cast<size_t>(head_dim) * sizeof(float));
-                    for (int32_t t = 0; t < seq_len; ++t) {
-                        const float a = local_att[t] * inv_sum;
-                        const uint16_t* vh = v_cache_.data() + layer_base +
-                                             static_cast<size_t>(t) * static_cast<size_t>(kv_dim) + kv_h_off;
-                        kernels::axpy_f16_to_f32_head(oh, vh, a, static_cast<size_t>(head_dim));
+                float* conv_st = conv_states_.data() + static_cast<size_t>(lw.cache_slot) * lc.conv_state_elems();
+                float* rec_st  = recurrent_states_.data() + static_cast<size_t>(lw.cache_slot) * lc.recurrent_state_elems();
+
+                qwen35::conv1d_silu_step(ssm_qkv_.data(), conv_st, model_->ssm_conv_w_f32[ls].data(),
+                                         conv_dim, lc.conv_kernel);
+
+                float* q_lin = ssm_qkv_.data();
+                float* k_lin = ssm_qkv_.data() + key_dim;
+                const float* v_lin = ssm_qkv_.data() + 2 * key_dim;
+
+                const float q_scale = 1.0f / std::sqrt(static_cast<float>(lc.head_k_dim));
+                qwen35::l2_norm_heads(q_lin, nk, lc.head_k_dim, q_scale, 1e-6f);
+                qwen35::l2_norm_heads(k_lin, nk, lc.head_k_dim, 1.0f, 1e-6f);
+
+                qwen35::gated_delta_net_step(
+                    ssm_out_.data(), rec_st,
+                    q_lin, k_lin, v_lin, ssm_z_.data(),
+                    ssm_alpha_.data(), ssm_beta_.data(),
+                    model_->ssm_a_f32[ls].data(),
+                    model_->ssm_dt_bias_f32[ls].data(),
+                    model_->ssm_norm_f32[ls].data(),
+                    lc, eps, pool);
+
+                if (use_dp) {
+                    if (kernels::type_uses_q8(lw.ssm_out->type)) {
+                        kernels::quantize_row_q8_0(ssm_out_.data(), x_q8_.data(), static_cast<size_t>(inner));
+                    } else if (kernels::type_uses_q8_k(lw.ssm_out->type)) {
+                        kernels::quantize_row_q8_K(ssm_out_.data(), x_q8k_.data(), static_cast<size_t>(inner));
                     }
                 }
-            });
+                matmul(xb2_.data(), *lw.ssm_out, ssm_out_.data(), static_cast<size_t>(inner),
+                       static_cast<size_t>(dim), pool);
+                kernels::vec_add_inplace(x_.data(), xb2_.data(), static_cast<size_t>(dim));
+            } else {
+                // Full-attention layer (standard or Qwen3.5 gated Q)
+                const int32_t q_proj_dim = lw.has_q_gate ? (2 * q_dim) : q_dim;
+                float* q_dst = lw.has_q_gate ? q_gate_.data() : q_.data();
 
-            // Output projection + residual (ASIMD vectorized)
-            if (use_dp) {
-                if (kernels::type_uses_q8(lw.attn_output->type)) {
-                    kernels::quantize_row_q8_0(att_out_.data(), x_q8_.data(), static_cast<size_t>(q_dim));
-                } else if (kernels::type_uses_q8_k(lw.attn_output->type)) {
-                    kernels::quantize_row_q8_K(att_out_.data(), x_q8k_.data(), static_cast<size_t>(q_dim));
+                if (use_dp) {
+                    const bool need_q8 = kernels::type_uses_q8(lw.attn_q->type) ||
+                                         kernels::type_uses_q8(lw.attn_k->type) ||
+                                         kernels::type_uses_q8(lw.attn_v->type);
+                    const bool need_q8k = kernels::type_uses_q8_k(lw.attn_q->type) ||
+                                          kernels::type_uses_q8_k(lw.attn_k->type) ||
+                                          kernels::type_uses_q8_k(lw.attn_v->type);
+                    if (need_q8) kernels::quantize_row_q8_0(xb_.data(), x_q8_.data(), static_cast<size_t>(dim));
+                    if (need_q8k) kernels::quantize_row_q8_K(xb_.data(), x_q8k_.data(), static_cast<size_t>(dim));
                 }
+
+                // Fused Q(+gate) + K + V projection (1 barrier instead of 3!)
+                const int32_t total_qkv = q_proj_dim + kv_dim + kv_dim;
+                pool.parallel_for(total_qkv, [&](int s, int e, int) {
+                    if (s < q_proj_dim) {
+                        const int qe = std::min(e, q_proj_dim);
+                        kernels::dot_row_range(lw.attn_q->type, lw.attn_q->data, lw.attn_q->row_bytes(),
+                                               q_dst, s, qe, xb_.data(), x_q8_.data(), x_q8k_.data(),
+                                               static_cast<size_t>(dim));
+                    }
+                    const int k_lo = std::max(s, q_proj_dim) - q_proj_dim;
+                    const int k_hi = std::min(e, q_proj_dim + kv_dim) - q_proj_dim;
+                    if (k_lo < k_hi) {
+                        kernels::dot_row_range(lw.attn_k->type, lw.attn_k->data, lw.attn_k->row_bytes(),
+                                               k_.data(), k_lo, k_hi, xb_.data(), x_q8_.data(), x_q8k_.data(),
+                                               static_cast<size_t>(dim));
+                    }
+                    const int v_base = q_proj_dim + kv_dim;
+                    const int v_lo = std::max(s, v_base) - v_base;
+                    const int v_hi = e - v_base;
+                    if (v_lo < v_hi) {
+                        kernels::dot_row_range(lw.attn_v->type, lw.attn_v->data, lw.attn_v->row_bytes(),
+                                               v_.data(), v_lo, v_hi, xb_.data(), x_q8_.data(), x_q8k_.data(),
+                                               static_cast<size_t>(dim));
+                    }
+                });
+                cpu_ops_.fetch_add(3, std::memory_order_relaxed);
+
+                if (lw.has_q_gate) {
+                    // Split interleaved per-head [q_h, gate_h] from q_gate_ into q_ and attn_out_gate_.
+                    const size_t hd = static_cast<size_t>(head_dim);
+                    for (int32_t h = 0; h < n_heads; ++h) {
+                        const float* src = q_gate_.data() + static_cast<size_t>(h) * (2 * hd);
+                        std::memcpy(q_.data() + static_cast<size_t>(h) * hd, src, hd * sizeof(float));
+                        std::memcpy(attn_out_gate_.data() + static_cast<size_t>(h) * hd, src + hd, hd * sizeof(float));
+                    }
+                }
+
+                // Optional biases (ASIMD vectorized)
+                if (!model_->q_bias_f32[ls].empty()) {
+                    kernels::vec_add_inplace(q_.data(), model_->q_bias_f32[ls].data(), static_cast<size_t>(q_dim));
+                }
+                if (!model_->k_bias_f32[ls].empty()) {
+                    kernels::vec_add_inplace(k_.data(), model_->k_bias_f32[ls].data(), static_cast<size_t>(kv_dim));
+                }
+                if (!model_->v_bias_f32[ls].empty()) {
+                    kernels::vec_add_inplace(v_.data(), model_->v_bias_f32[ls].data(), static_cast<size_t>(kv_dim));
+                }
+
+                // Optional Q/K RMSNorm (Qwen3 / Qwen3.5 / Gemma3)
+                if (!model_->q_norm_f32[ls].empty() &&
+                    model_->q_norm_f32[ls].size() == static_cast<size_t>(head_dim)) {
+                    for (int32_t h = 0; h < n_heads; ++h) {
+                        float* qh = q_.data() + h * head_dim;
+                        kernels::rms_norm(qh, qh, model_->q_norm_f32[ls].data(),
+                                          static_cast<size_t>(head_dim), eps);
+                    }
+                }
+                if (!model_->k_norm_f32[ls].empty() &&
+                    model_->k_norm_f32[ls].size() == static_cast<size_t>(head_dim)) {
+                    for (int32_t h = 0; h < n_kv_heads; ++h) {
+                        float* kh = k_.data() + h * head_dim;
+                        kernels::rms_norm(kh, kh, model_->k_norm_f32[ls].data(),
+                                          static_cast<size_t>(head_dim), eps);
+                    }
+                }
+
+                // RoPE (supports partial NeoX RoPE when info.rope_dim < head_dim)
+                apply_rope_heads(q_.data(), n_heads, head_dim, rope_half, pos, info.neox_rope);
+                apply_rope_heads(k_.data(), n_kv_heads, head_dim, rope_half, pos, info.neox_rope);
+
+                // Store K, V into compressed FP16 KV cache indexed by cache_slot
+                const size_t layer_base = static_cast<size_t>(lw.cache_slot) *
+                                          static_cast<size_t>(context_len_) * static_cast<size_t>(kv_dim);
+                const size_t kv_off = layer_base + static_cast<size_t>(pos) * static_cast<size_t>(kv_dim);
+                kernels::store_fp16_row(k_cache_.data() + kv_off, k_.data(), static_cast<size_t>(kv_dim));
+                kernels::store_fp16_row(v_cache_.data() + kv_off, v_.data(), static_cast<size_t>(kv_dim));
+
+                // Multi-head attention (GQA-aware, preallocated scratch, ASIMD FP16)
+                const int32_t seq_len = pos + 1;
+                pool.parallel_for(n_heads, [&](int h_start, int h_end, int tid) {
+                    const size_t safe_tid = (tid >= 0 && tid < workers_) ? static_cast<size_t>(tid) : 0;
+                    float* local_att = worker_att_.data() + safe_tid * static_cast<size_t>(context_len_);
+                    for (int32_t h = h_start; h < h_end; ++h) {
+                        const float* qh = q_.data() + h * head_dim;
+                        const int32_t kv_h = h / kv_mul;
+                        const size_t kv_h_off = static_cast<size_t>(kv_h) * static_cast<size_t>(head_dim);
+
+                        float max_s = -std::numeric_limits<float>::infinity();
+                        for (int32_t t = 0; t < seq_len; ++t) {
+                            const uint16_t* kh = k_cache_.data() + layer_base +
+                                                 static_cast<size_t>(t) * static_cast<size_t>(kv_dim) + kv_h_off;
+                            const float s = kernels::dot_f32_f16_head(qh, kh, static_cast<size_t>(head_dim)) * attn_scale;
+                            local_att[t] = s;
+                            if (s > max_s) max_s = s;
+                        }
+
+                        float sum_e = 0.0f;
+                        for (int32_t t = 0; t < seq_len; ++t) {
+                            const float e = std::exp(local_att[t] - max_s);
+                            local_att[t] = e;
+                            sum_e += e;
+                        }
+                        const float inv_sum = (sum_e > 0.0f) ? (1.0f / sum_e) : 0.0f;
+
+                        float* oh = att_out_.data() + h * head_dim;
+                        std::memset(oh, 0, static_cast<size_t>(head_dim) * sizeof(float));
+                        for (int32_t t = 0; t < seq_len; ++t) {
+                            const float a = local_att[t] * inv_sum;
+                            const uint16_t* vh = v_cache_.data() + layer_base +
+                                                 static_cast<size_t>(t) * static_cast<size_t>(kv_dim) + kv_h_off;
+                            kernels::axpy_f16_to_f32_head(oh, vh, a, static_cast<size_t>(head_dim));
+                        }
+                    }
+                });
+
+                if (lw.has_q_gate) {
+                    qwen35::apply_sigmoid_gate_inplace(att_out_.data(), attn_out_gate_.data(),
+                                                       static_cast<size_t>(q_dim));
+                }
+
+                // Output projection + residual (ASIMD vectorized)
+                if (use_dp) {
+                    if (kernels::type_uses_q8(lw.attn_output->type)) {
+                        kernels::quantize_row_q8_0(att_out_.data(), x_q8_.data(), static_cast<size_t>(q_dim));
+                    } else if (kernels::type_uses_q8_k(lw.attn_output->type)) {
+                        kernels::quantize_row_q8_K(att_out_.data(), x_q8k_.data(), static_cast<size_t>(q_dim));
+                    }
+                }
+                matmul(xb2_.data(), *lw.attn_output, att_out_.data(), static_cast<size_t>(q_dim),
+                       static_cast<size_t>(dim), pool);
+                kernels::vec_add_inplace(x_.data(), xb2_.data(), static_cast<size_t>(dim));
             }
-            matmul(xb2_.data(), *lw.attn_output, att_out_.data(), static_cast<size_t>(q_dim),
-                   static_cast<size_t>(dim), pool);
-            kernels::vec_add_inplace(x_.data(), xb2_.data(), static_cast<size_t>(dim));
 
             // FFN RMSNorm (ASIMD vectorized)
             kernels::rms_norm(xb_.data(), x_.data(), model_->ffn_norm_f32[ls].data(),
@@ -653,11 +1001,15 @@ private:
 
     std::vector<uint16_t> k_cache_;
     std::vector<uint16_t> v_cache_;
+    std::vector<float> conv_states_;
+    std::vector<float> recurrent_states_;
 
     std::vector<float> x_;
     std::vector<float> xb_;
     std::vector<float> xb2_;
     std::vector<float> q_;
+    std::vector<float> q_gate_;
+    std::vector<float> attn_out_gate_;
     std::vector<float> k_;
     std::vector<float> v_;
     std::vector<float> worker_att_;
@@ -665,6 +1017,11 @@ private:
     std::vector<float> hb_;
     std::vector<float> hb2_;
     std::vector<float> logits_;
+    std::vector<float> ssm_qkv_;
+    std::vector<float> ssm_z_;
+    std::vector<float> ssm_alpha_;
+    std::vector<float> ssm_beta_;
+    std::vector<float> ssm_out_;
     std::vector<kernels::BlockQ8_0> x_q8_;
     std::vector<kernels::BlockQ8_K> x_q8k_;
 };

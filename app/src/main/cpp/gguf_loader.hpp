@@ -125,6 +125,13 @@ struct GgufModelInfo {
     int32_t max_seq_len = 2048;
     int32_t vocab_size = 0;
     int32_t rope_dim = 0;
+    int32_t v_head_dim = 0;
+    int32_t full_attention_interval = 4;
+    int32_t ssm_conv_kernel = 0;
+    int32_t ssm_state_size = 0;
+    int32_t ssm_group_count = 0;
+    int32_t ssm_time_step_rank = 0;
+    int32_t ssm_inner_size = 0;
     float rms_norm_eps = 1e-5f;
     float rope_freq_base = 10000.0f;
 
@@ -570,6 +577,14 @@ private:
         }
         info_.rope_dim = get_int("rope.dimension_count", info_.head_dim);
         if (info_.rope_dim <= 0) info_.rope_dim = info_.head_dim;
+        info_.v_head_dim = get_int("attention.value_length", info_.head_dim);
+        if (info_.v_head_dim <= 0) info_.v_head_dim = info_.head_dim;
+        info_.full_attention_interval = get_int("full_attention_interval", 4);
+        info_.ssm_conv_kernel = get_int("ssm.conv_kernel", 0);
+        info_.ssm_state_size = get_int("ssm.state_size", 0);
+        info_.ssm_group_count = get_int("ssm.group_count", 0);
+        info_.ssm_time_step_rank = get_int("ssm.time_step_rank", 0);
+        info_.ssm_inner_size = get_int("ssm.inner_size", 0);
         info_.rms_norm_eps = get_flt("attention.layer_norm_rms_epsilon", 1e-5f);
         info_.rope_freq_base = get_flt("rope.freq_base", 10000.0f);
         info_.vocab_size = static_cast<int32_t>(tokens_.size());
