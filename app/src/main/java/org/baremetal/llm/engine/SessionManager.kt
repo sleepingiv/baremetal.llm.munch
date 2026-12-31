@@ -457,6 +457,7 @@ class SessionManager @JvmOverloads constructor(
         requestedBackend: String,
         paramsForInfo: (modelInfoJson: String) -> SessionParams,
         isCancelled: () -> Boolean = { false },
+        onProgress: (stage: String, detail: String, progress: Float?) -> Unit = { _, _, _ -> },
     ): LoadOutcome {
         stateLock.lock()
         try {
@@ -468,12 +469,14 @@ class SessionManager @JvmOverloads constructor(
             try {
                 if (destroyed || isCancelled()) return LoadOutcome.Cancelled
                 var openedBackend = requestedBackend
+                onProgress("Mapping GGUF weights", "Opening & binding $modelName ($openedBackend)…", 0.15f)
                 newModel = openModelChecked(path, openedBackend)
                 if (isCancelled() || destroyed) {
                     freeLocalHandles(newModel, 0L)
                     newModel = 0L
                     return LoadOutcome.Cancelled
                 }
+                onProgress("Inspecting model metadata", "Reading architecture & tokenizer config…", 0.55f)
                 var infoJson = native.modelInfo(newModel)
                 val params = paramsForInfo(infoJson)
                 if (params.backend != openedBackend) {
@@ -482,12 +485,14 @@ class SessionManager @JvmOverloads constructor(
                     runCatching { native.freeModel(newModel) }
                     newModel = 0L
                     openedBackend = params.backend
+                    onProgress("Re-binding weights", "Switching layout to $openedBackend…", 0.45f)
                     newModel = openModelChecked(path, openedBackend)
                     if (isCancelled() || destroyed) {
                         freeLocalHandles(newModel, 0L)
                         newModel = 0L
                         return LoadOutcome.Cancelled
                     }
+                    onProgress("Inspecting model metadata", "Reading architecture & tokenizer config…", 0.62f)
                     infoJson = native.modelInfo(newModel)
                 }
                 if (isCancelled() || destroyed) {
@@ -495,6 +500,11 @@ class SessionManager @JvmOverloads constructor(
                     newModel = 0L
                     return LoadOutcome.Cancelled
                 }
+                onProgress(
+                    "Allocating inference session",
+                    "KV cache (${params.contextLen} ctx) & ${params.workers} workers…",
+                    0.78f,
+                )
                 newSession = createSessionChecked(
                     newModel,
                     SessionParams(params.contextLen, params.workers, openedBackend),
@@ -505,6 +515,7 @@ class SessionManager @JvmOverloads constructor(
                     newSession = 0L
                     return LoadOutcome.Cancelled
                 }
+                onProgress("Finalizing telemetry", "Reading runtime ISA & memory stats…", 0.94f)
                 val stats = native.stats(newSession)
                 val runtime = backendFromStats(stats, openedBackend)
                 if (isCancelled() || destroyed) {
@@ -526,6 +537,7 @@ class SessionManager @JvmOverloads constructor(
                 newModel = 0L
                 newSession = 0L
                 publishSnapshot()
+                onProgress("Ready", "$modelName loaded", 1.0f)
                 return LoadOutcome.Loaded(SessionInfo(infoJson, stats, config, runtime))
             } catch (t: Throwable) {
                 freeLocalHandles(newModel, newSession)

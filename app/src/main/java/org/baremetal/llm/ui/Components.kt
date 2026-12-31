@@ -5,6 +5,9 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -26,12 +29,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -48,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.baremetal.llm.AppViewModel
 import org.baremetal.llm.data.SM8250_AFFINITY_PRESETS
+import org.baremetal.llm.model.ModelLoadProgress
 import java.util.Locale
 
 fun fmtBytes(bytes: Long): String = when {
@@ -548,3 +554,108 @@ fun InfoBanner(message: String, accentColor: Color? = null) {
         )
     }
 }
+
+@Composable
+fun ModelLoadProgressCard(
+    modelName: String?,
+    progress: ModelLoadProgress,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalBmllmPalette.current
+    val accent = if (progress.isImporting) palette.gpu else palette.primary
+    val stageTitle = progress.stage.ifBlank {
+        if (progress.isImporting) "Importing model" else "Loading GGUF model"
+    }
+    val pct = progress.progress?.let { (it.coerceIn(0f, 1f) * 100f).toInt() }
+    val statusText = pct?.let { "$it%" } ?: "ACTIVE"
+    val a11yDesc = buildString {
+        append(stageTitle)
+        if (!modelName.isNullOrBlank()) append(" ").append(modelName)
+        if (pct != null) append(", ").append(pct).append(" percent")
+        if (progress.detail.isNotBlank()) append(", ").append(progress.detail)
+    }
+
+    Surface(
+        color = palette.card,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(8.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .testTag("model_load_progress_card")
+            .semantics { contentDescription = a11yDesc },
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    stageTitle.uppercase(Locale.US),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    statusText,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = accent,
+                    maxLines = 1,
+                )
+            }
+            if (!modelName.isNullOrBlank()) {
+                Text(
+                    modelName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val barModifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .testTag("model_load_progress_bar")
+            val rawProgress = progress.progress
+            if (rawProgress != null) {
+                val animatedProgress by animateFloatAsState(
+                    targetValue = rawProgress.coerceIn(0f, 1f),
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "model_load_progress",
+                )
+                LinearProgressIndicator(
+                    progress = { animatedProgress },
+                    modifier = barModifier,
+                    color = accent,
+                    trackColor = palette.track,
+                    strokeCap = StrokeCap.Round,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = barModifier,
+                    color = accent,
+                    trackColor = palette.track,
+                    strokeCap = StrokeCap.Round,
+                )
+            }
+            if (progress.detail.isNotBlank()) {
+                Text(
+                    progress.detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.metadata,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+

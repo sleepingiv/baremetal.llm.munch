@@ -659,6 +659,55 @@ inline void dot_row_range(uint32_t type, const uint8_t* base, size_t rb, float* 
     }
 }
 
+// Batched row-range dot product: reads each weight matrix row ONCE across n_tok prompt tokens.
+// `out` has layout [n_tok, out_stride], `x_batch` [n_tok, cols], `q8_batch` [n_tok, q8_stride],
+// and `q8k_batch` [n_tok, q8k_stride].
+inline void dot_row_range_batch(uint32_t type, const uint8_t* base, size_t rb,
+                                float* out, size_t out_stride, int r_start, int r_end,
+                                const float* x_batch, size_t cols,
+                                const BlockQ8_0* q8_batch, size_t q8_stride,
+                                const BlockQ8_K* q8k_batch, size_t q8k_stride,
+                                int n_tok) {
+    if (n_tok <= 0) return;
+    if (n_tok == 1) {
+        dot_row_range(type, base, rb, out, r_start, r_end, x_batch, q8_batch, q8k_batch, cols);
+        return;
+    }
+    const bool use_dp = has_neon_dotprod();
+#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+    const GgmlType t = static_cast<GgmlType>(type);
+    if (use_dp) {
+        if (t == GgmlType::Q4_K) {
+            const size_t nb = cols / 256;
+            for (int r = r_start; r < r_end; ++r) {
+                dot_q4_k_q8_k_sdot_batch(out + r, out_stride, base + size_t(r) * rb,
+                                         q8k_batch, q8k_stride, nb, n_tok);
+            }
+            return;
+        }
+        if (t == GgmlType::Q6_K) {
+            const size_t nb = cols / 256;
+            for (int r = r_start; r < r_end; ++r) {
+                dot_q6_k_q8_k_sdot_batch(out + r, out_stride, base + size_t(r) * rb,
+                                         q8k_batch, q8k_stride, nb, n_tok);
+            }
+            return;
+        }
+    }
+#endif
+    (void)use_dp;
+    // Generic fallback keeps the weight row hot in L1/L2 across all tokens in the batch.
+    for (int r = r_start; r < r_end; ++r) {
+        const uint8_t* wrow = base + size_t(r) * rb;
+        for (int tok = 0; tok < n_tok; ++tok) {
+            const float* xt = x_batch + size_t(tok) * cols;
+            const BlockQ8_0* q8t = q8_batch ? (q8_batch + size_t(tok) * q8_stride) : nullptr;
+            const BlockQ8_K* q8kt = q8k_batch ? (q8k_batch + size_t(tok) * q8k_stride) : nullptr;
+            out[size_t(tok) * out_stride + r] = dot_row(type, wrow, xt, q8t, q8kt, cols);
+        }
+    }
+}
+
 // ===================================================================== Row dequantization (embeddings/norms)
 inline void dequantize_row(uint32_t type, const uint8_t* row, float* out, size_t cols) {
     switch (static_cast<GgmlType>(type)) {

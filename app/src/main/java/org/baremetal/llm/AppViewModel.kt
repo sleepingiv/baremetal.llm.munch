@@ -3,6 +3,8 @@ package org.baremetal.llm
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
+import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
 import androidx.lifecycle.AndroidViewModel
@@ -48,6 +50,7 @@ import org.baremetal.llm.model.ChatUiState
 import org.baremetal.llm.model.HistoryEntry
 import org.baremetal.llm.model.ModelFile
 import org.baremetal.llm.model.ModelInfo
+import org.baremetal.llm.model.ModelLoadProgress
 import java.io.File
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -307,6 +310,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 chat = it.chat.copy(
                     loadingModel = true,
+                    loadProgress = ModelLoadProgress(
+                        stage = "Preparing model",
+                        detail = "Opening $name…",
+                        progress = 0.05f,
+                    ),
                     error = null,
                     cancelled = false,
                     cancelOutcome = null,
@@ -333,11 +341,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         SessionParams(ctx, workers, effective.backend)
                     },
                     isCancelled = { token != loadRequestId || coroutineJob?.isActive != true },
+                    onProgress = { stage, detail, progress ->
+                        if (token == loadRequestId) {
+                            _state.update { st ->
+                                st.copy(
+                                    chat = st.chat.copy(
+                                        loadingModel = true,
+                                        loadProgress = ModelLoadProgress(
+                                            stage = stage,
+                                            detail = detail,
+                                            progress = progress,
+                                            isImporting = false,
+                                        ),
+                                    ),
+                                )
+                            }
+                        }
+                    },
                 )
                 if (token != loadRequestId) return@launch
                 when (outcome) {
                     is LoadOutcome.Cancelled -> {
-                        _state.update { it.copy(chat = it.chat.copy(loadingModel = false)) }
+                        _state.update {
+                            it.copy(chat = it.chat.copy(loadingModel = false, loadProgress = null))
+                        }
                     }
                     is LoadOutcome.Loaded -> {
                         prefs.edit().putString(PREF_LAST_MODEL, name).apply()
@@ -352,6 +379,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             st.copy(
                                 chat = st.chat.copy(
                                     loadingModel = false,
+                                    loadProgress = null,
                                     modelInfo = info,
                                     error = null,
                                     contextUsed = 0,
@@ -387,6 +415,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         chat = it.chat.copy(
                             loadingModel = false,
+                            loadProgress = null,
                             selectedModel = nativeSessions.snapshot().loadedModelName ?: it.chat.selectedModel,
                             error = "Model load failed: ${t.message ?: t.javaClass.simpleName}",
                         ),
@@ -397,10 +426,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun queryContentSize(uri: Uri): Long? = try {
+        getApplication<Application>().contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.SIZE),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (idx >= 0 && !cursor.isNull(idx)) cursor.getLong(idx).takeIf { it > 0L } else null
+            } else {
+                null
+            }
+        }
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun formatCopyProgress(copied: Long, total: Long?): String {
+        fun fmt(b: Long): String = when {
+            b >= 1_000_000_000L -> String.format(java.util.Locale.US, "%.2f GB", b / 1e9)
+            b >= 1_000_000L -> String.format(java.util.Locale.US, "%.1f MB", b / 1e6)
+            b >= 1000L -> String.format(java.util.Locale.US, "%.1f kB", b / 1e3)
+            else -> "$b B"
+        }
+        return if (total != null && total > 0L) {
+            "${fmt(copied)} / ${fmt(total)}"
+        } else {
+            "${fmt(copied)} copied"
+        }
+    }
+
     fun importModel(uri: Uri, displayName: String?) {
-        if (_state.value.chat.generating || _state.value.bench.running) {
+        val current = _state.value.chat
+        if (current.generating || _state.value.bench.running || current.loadingModel) {
             _state.update {
-                it.copy(chat = it.chat.copy(error = "Stop the current run before importing a model"))
+                it.copy(chat = it.chat.copy(error = "Wait for the current run or model load to finish before importing"))
             }
             return
         }
@@ -418,12 +481,59 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     target = File(modelsDir, "${stem}_$i.gguf")
                     i += 1
                 }
+                val totalBytes = queryContentSize(uri)
+                _state.update { st ->
+                    st.copy(
+                        chat = st.chat.copy(
+                            selectedModel = target.name,
+                            loadingModel = true,
+                            loadProgress = ModelLoadProgress(
+                                stage = "Importing model",
+                                detail = formatCopyProgress(0L, totalBytes),
+                                progress = if (totalBytes != null) 0f else null,
+                                isImporting = true,
+                            ),
+                            error = null,
+                        ),
+                    )
+                }
                 val tmp = File(modelsDir, ".import-${System.nanoTime()}.tmp")
                 try {
                     val input = resolver.openInputStream(uri)
                         ?: throw IllegalStateException("cannot open selected file")
+                    val buf = ByteArray(128 * 1024)
+                    var copied = 0L
+                    var lastEmitMs = 0L
+                    var lastPct = -1
                     input.use { inp ->
-                        tmp.outputStream().use { out -> inp.copyTo(out) }
+                        tmp.outputStream().use { out ->
+                            while (true) {
+                                val read = inp.read(buf)
+                                if (read <= 0) break
+                                out.write(buf, 0, read)
+                                copied += read.toLong()
+                                val nowMs = SystemClock.elapsedRealtime()
+                                val pct = totalBytes?.let { ((copied * 100L) / it).toInt().coerceIn(0, 100) } ?: -1
+                                if (nowMs - lastEmitMs >= 100L || (pct >= 0 && pct != lastPct)) {
+                                    lastEmitMs = nowMs
+                                    lastPct = pct
+                                    val fraction = totalBytes?.let { (copied.toFloat() / it.toFloat()).coerceIn(0f, 1f) }
+                                    _state.update { st ->
+                                        st.copy(
+                                            chat = st.chat.copy(
+                                                loadingModel = true,
+                                                loadProgress = ModelLoadProgress(
+                                                    stage = "Importing model",
+                                                    detail = formatCopyProgress(copied, totalBytes),
+                                                    progress = fraction,
+                                                    isImporting = true,
+                                                ),
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                     if (tmp.length() == 0L) throw IllegalStateException("selected file is empty")
                     if (!tmp.renameTo(target)) throw IllegalStateException("cannot store model")
@@ -448,6 +558,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(
                         chat = it.chat.copy(
+                            loadingModel = false,
+                            loadProgress = null,
+                            selectedModel = nativeSessions.snapshot().loadedModelName ?: it.chat.selectedModel,
                             error = "Import failed: ${t.message ?: t.javaClass.simpleName}",
                         ),
                     )

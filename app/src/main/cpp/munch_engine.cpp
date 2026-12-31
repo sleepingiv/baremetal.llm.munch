@@ -465,21 +465,26 @@ Java_org_baremetal_llm_engine_NativeBridge_nativeGenerate(
     bool hit_eos = false;
     std::vector<int64_t> itl_samples_ns;
 
-    // 1. Prefill
+    // 1. Batched prefill (reads each weight matrix row once per 16-token chunk)
     if (remaining > 0) {
         const int64_t pf_t0 = now_ns();
-        for (size_t i = 0; i < prompt_tokens.size(); ++i) {
+        constexpr int32_t kPrefillChunk = 16;
+        size_t idx = 0;
+        while (idx < prompt_tokens.size()) {
             if (sess.is_cancelled()) {
                 cancelled = true;
                 break;
             }
-            const bool is_last = (i + 1 == prompt_tokens.size());
-            const int32_t pos = turn_start_pos + static_cast<int32_t>(i);
-            if (!sess.forward(prompt_tokens[i], pos, is_last, g_pool)) {
+            const int32_t rem = static_cast<int32_t>(prompt_tokens.size() - idx);
+            const int32_t chunk = std::min(rem, kPrefillChunk);
+            const bool is_last = (idx + static_cast<size_t>(chunk) == prompt_tokens.size());
+            const int32_t pos = turn_start_pos + static_cast<int32_t>(idx);
+            if (!sess.forward_batch(prompt_tokens.data() + idx, chunk, pos, is_last, g_pool)) {
                 throw_illegal_state(env, "Prefill forward pass failed (index out of bounds)");
                 return env->NewStringUTF("{}");
             }
-            ++prefill_tokens;
+            prefill_tokens += chunk;
+            idx += static_cast<size_t>(chunk);
         }
         prefill_ns = std::max<int64_t>(0, now_ns() - pf_t0);
     }

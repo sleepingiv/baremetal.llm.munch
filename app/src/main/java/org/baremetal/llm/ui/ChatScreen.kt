@@ -63,6 +63,7 @@ import org.baremetal.llm.data.resolveAffinityPreset
 import org.baremetal.llm.model.AppSettings
 import org.baremetal.llm.model.AppUiState
 import org.baremetal.llm.model.ChatMessage
+import org.baremetal.llm.model.ModelLoadProgress
 import java.util.Locale
 
 @Composable
@@ -290,15 +291,13 @@ fun ChatScreen(vm: AppViewModel, state: AppUiState, settings: AppSettings, modif
             )
         }
         if (chat.loadingModel) {
-            LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                color = palette.primary,
-                trackColor = palette.track,
-            )
-            Text(
-                "Inspecting / loading GGUF model…",
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.metadata,
+            ModelLoadProgressCard(
+                modelName = chat.selectedModel,
+                progress = chat.loadProgress ?: ModelLoadProgress(
+                    stage = "Loading GGUF model",
+                    detail = "Preparing model file…",
+                    progress = null,
+                ),
             )
         }
         chat.modelInfo?.let { info ->

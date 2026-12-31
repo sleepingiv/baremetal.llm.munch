@@ -45,8 +45,9 @@ class AffinityPool {
 public:
     using TaskFn = void (*)(void* ctx, int start, int end, int tid);
 
-    static constexpr int kSpinIters = 1600;
-    static constexpr const char* kPoolMode = "hybrid-spin";
+    static constexpr int kIdleSpinIters = 40000;     // ~100-250 us: stays hot across layers
+    static constexpr int kBarrierSpinIters = 250000; // avoid sched_yield storm inside matmuls
+    static constexpr const char* kPoolMode = "hybrid-spin-ws";
 
     explicit AffinityPool(int num_workers = 4, uint64_t core_mask = 0xF0ULL)
         : active_mask_(core_mask == 0 ? 0xFFULL : core_mask) {
@@ -127,6 +128,17 @@ public:
     }
 
 private:
+    static void run_work_range(TaskFn fn, void* ctx, int total, int tile,
+                               int tid, std::atomic<int>& cursor) {
+        if (!fn || total <= 0) return;
+        while (true) {
+            const int start = cursor.fetch_add(tile, std::memory_order_relaxed);
+            if (start >= total) break;
+            const int end = (start + tile > total) ? total : (start + tile);
+            fn(ctx, start, end, tid);
+        }
+    }
+
     void dispatch_raw(int count, TaskFn fn, void* ctx) {
         const int n_threads = total_threads_;
         const int bg = static_cast<int>(workers_.size());
@@ -139,10 +151,24 @@ private:
             caller_applied_gen = cur_gen;
         }
 
+        // Dynamic 4-row-aligned tiles for load-balancing Prime+Gold and mixed-quant rows.
+        int tile = 0;
+        if (count >= 128) {
+            tile = (count / (n_threads * 16));
+            tile = (tile + 3) & ~3; // align to 4-row SDOT kernel tile
+            if (tile < 16) tile = 16;
+            if (tile > 128) tile = 128;
+        } else {
+            tile = (count + n_threads - 1) / n_threads;
+            if (tile < 1) tile = 1;
+        }
+
         // Publish job before waking any parked workers.
         task_fn_.store(fn, std::memory_order_relaxed);
         task_ctx_.store(ctx, std::memory_order_relaxed);
         task_count_.store(count, std::memory_order_relaxed);
+        task_tile_.store(tile, std::memory_order_relaxed);
+        next_idx_.store(0, std::memory_order_relaxed);
         remaining_.store(bg, std::memory_order_relaxed);
         job_epoch_.fetch_add(1, std::memory_order_seq_cst);
 
@@ -151,17 +177,13 @@ private:
             cv_work_.notify_all();
         }
 
-        // Calling thread executes chunk 0 immediately instead of blocking.
-        const int chunk = (count + n_threads - 1) / n_threads;
-        const int end0 = (chunk > count) ? count : chunk;
-        if (end0 > 0) {
-            fn(ctx, 0, end0, 0);
-        }
+        // Calling thread executes tiles immediately instead of blocking.
+        run_work_range(fn, ctx, count, tile, 0, next_idx_);
 
-        // Brief spin-wait for peer workers to complete chunks 1..N-1.
+        // Spin-wait with ARM yield hint for peer workers to complete remaining tiles.
         int spins = 0;
         while (remaining_.load(std::memory_order_acquire) != 0) {
-            if (spins < kSpinIters) {
+            if (spins < kBarrierSpinIters) {
                 cpu_relax();
                 ++spins;
             } else {
@@ -193,9 +215,9 @@ private:
                 applied_gen = cur_gen;
             }
 
-            // Phase 1: Bounded hybrid spin catches consecutive transformer layer barriers.
+            // Phase 1: Bounded hybrid spin keeps workers warm across all layers of a token.
             int spins = 0;
-            while (spins < kSpinIters) {
+            while (spins < kIdleSpinIters) {
                 if (stop_requested_.load(std::memory_order_acquire)) return;
                 if (job_epoch_.load(std::memory_order_acquire) != seen_epoch) break;
                 if (mask_generation_.load(std::memory_order_acquire) != applied_gen) break;
@@ -203,7 +225,7 @@ private:
                 ++spins;
             }
 
-            // Phase 2: Park on condition variable if still idle.
+            // Phase 2: Park on condition variable when genuinely idle between chat turns.
             if (job_epoch_.load(std::memory_order_acquire) == seen_epoch &&
                 !stop_requested_.load(std::memory_order_acquire) &&
                 mask_generation_.load(std::memory_order_acquire) == applied_gen) {
@@ -226,20 +248,14 @@ private:
             const TaskFn fn = task_fn_.load(std::memory_order_relaxed);
             void* ctx = task_ctx_.load(std::memory_order_relaxed);
             const int total = task_count_.load(std::memory_order_relaxed);
-            if (fn && total > 0) {
-                const int n_threads = total_threads_;
-                const int chunk = (total + n_threads - 1) / n_threads;
-                const int start = tid * chunk;
-                const int end = (start + chunk > total) ? total : (start + chunk);
-                if (start < end) {
-                    fn(ctx, start, end, tid);
-                }
-            }
+            const int tile = task_tile_.load(std::memory_order_relaxed);
+            run_work_range(fn, ctx, total, tile, tid, next_idx_);
             remaining_.fetch_sub(1, std::memory_order_release);
         }
     }
 
     alignas(64) std::atomic<uint64_t> job_epoch_{0};
+    alignas(64) std::atomic<int> next_idx_{0};
     alignas(64) std::atomic<int> remaining_{0};
     alignas(64) std::atomic<int> sleeping_count_{0};
 
@@ -249,6 +265,7 @@ private:
     std::atomic<TaskFn> task_fn_{nullptr};
     std::atomic<void*> task_ctx_{nullptr};
     std::atomic<int> task_count_{0};
+    std::atomic<int> task_tile_{32};
 
     std::mutex mutex_;
     std::condition_variable cv_work_;

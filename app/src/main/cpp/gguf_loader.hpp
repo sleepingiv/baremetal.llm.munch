@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <string>
@@ -209,7 +210,31 @@ public:
             return false;
         }
         base_ = static_cast<const uint8_t*>(mapped);
-        madvise(mapped, file_size_, MADV_SEQUENTIAL);
+        // MADV_SEQUENTIAL causes Linux to drop behind recently read layers on >4 GB
+        // models, thrashing back to flash storage every token. Keep pages hot instead.
+        madvise(mapped, file_size_, MADV_NORMAL);
+#if defined(MADV_HUGEPAGE)
+        madvise(mapped, file_size_, MADV_HUGEPAGE);
+#endif
+        {
+            uint64_t avail_bytes = 0;
+            FILE* mf = std::fopen("/proc/meminfo", "r");
+            if (mf) {
+                char line[128];
+                unsigned long long kb = 0;
+                while (std::fgets(line, sizeof(line), mf)) {
+                    if (std::sscanf(line, "MemAvailable: %llu kB", &kb) == 1) {
+                        avail_bytes = static_cast<uint64_t>(kb) * 1024ULL;
+                        break;
+                    }
+                }
+                std::fclose(mf);
+            }
+            constexpr uint64_t kHeadroom = 1536ULL * 1024ULL * 1024ULL; // 1.5 GiB
+            if (avail_bytes >= static_cast<uint64_t>(file_size_) + kHeadroom) {
+                madvise(mapped, file_size_, MADV_WILLNEED);
+            }
+        }
 #else
         (void)path;
         if (err) *err = "mmap GGUF loader is only supported on Android/Linux";

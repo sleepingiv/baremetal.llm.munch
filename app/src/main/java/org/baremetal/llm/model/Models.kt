@@ -41,11 +41,20 @@ data class ChatMessage(
     val reasoning: String? = null,
 )
 
+data class ModelLoadProgress(
+    val stage: String = "",
+    val detail: String = "",
+    /** 0f..1f for determinate progress, null for indeterminate sweep. */
+    val progress: Float? = null,
+    val isImporting: Boolean = false,
+)
+
 data class ChatUiState(
     val models: List<ModelFile> = emptyList(),
     val selectedModel: String? = null,
     val modelInfo: ModelInfo? = null,
     val loadingModel: Boolean = false,
+    val loadProgress: ModelLoadProgress? = null,
     val messages: List<ChatMessage> = emptyList(),
     val streamingText: String = "",
     /** Reasoning streamed so far in the current thinking-mode turn. */

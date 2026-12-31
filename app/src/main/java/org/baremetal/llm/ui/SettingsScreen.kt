@@ -39,6 +39,7 @@ import org.baremetal.llm.BuildConfig
 import org.baremetal.llm.data.ModelLicenses
 import org.baremetal.llm.model.AppSettings
 import org.baremetal.llm.model.AppUiState
+import org.baremetal.llm.model.ModelLoadProgress
 import java.util.Locale
 
 @Composable
@@ -349,6 +350,17 @@ fun SettingsScreen(vm: AppViewModel, state: AppUiState, settings: AppSettings, m
             }
             Spacer(Modifier.height(6.dp))
             ImportModelButton(vm, enabled = !busy && !state.chat.loadingModel)
+            if (state.chat.loadingModel) {
+                Spacer(Modifier.height(6.dp))
+                ModelLoadProgressCard(
+                    modelName = state.chat.selectedModel,
+                    progress = state.chat.loadProgress ?: ModelLoadProgress(
+                        stage = "Loading GGUF model",
+                        detail = "Preparing model file…",
+                        progress = null,
+                    ),
+                )
+            }
             Spacer(Modifier.height(6.dp))
             state.chat.models.forEach { model ->
                 Text(
